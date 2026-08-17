@@ -69,15 +69,13 @@ v0.7 增加了实验性的
 ```bash
 node bin/assurance.js reduce --trace protocol/examples/empty-trace.json --json
 node bin/assurance.js reduce --trace protocol/examples/minimal-ready-trace.json --json
-npm run validate:assurance
 ```
 
 第一条会得到 `target-required`；第二条完整的合成 trace 会得到
-`ready-for-human`，但它不是本仓库正确性的证据。suite 用 53 个静态黑盒
-case 检查参考进程：51 个 model-independent core case，加两个显式 v0.6
-projection extension case；并确认故意写坏的 always-ready 实现不能通过
-core profile，同时拒绝缺字段或伪造 result fingerprint 的实现。它证明的是声明过的
-协议行为，不证明真实项目里已经减少漂移或人工负担。
+`ready-for-human`，但它不是本仓库正确性的证据。静态 conformance catalog
+仍保留在 `protocol/conformance/` 供外部评估；开发期 runner 和负对照 fixture
+不再随产品分发。这里展示的只是声明过的运行时行为，不证明真实项目里已经
+减少漂移或人工负担。
 
 参考技能包（`/steadyspec:explore` / `:propose` / `:apply` / `:verify` / `:archive`）是 SteadySpec 规范的软件 change 生命周期：explore 把注意力路由到活跃风险，propose 记录决策归属账本和风险路由，apply 按垂直切片执行并把 proof 连接到决策，verify 在归档或交接前跑信任检查点，archive 跑产出-意图审查 + 文档同步 + confirmed_by + 持久真相门之后再写归档。它可以跟 OpenSpec、纯文档或 issue tracker 共存；领域无关的方法还能迁移到软件之外。
 
@@ -108,9 +106,9 @@ v0.4 增加了两条有边界的能力。第一，docs 模式现在有 SteadySpe
 
 看 [QUICKSTART.md](QUICKSTART.md) 了解安装、五个动词和手动卸载清单。下面是方向性介绍。
 
-v0.7.0 **没有发布到 npm registry**。不要运行 registry 安装，也不要使用
-`npx steadyspec`；同名 registry 包不属于本项目支持的分发面。只从官方
-GitHub 仓库取得源码，并固定到可信 tag 或 commit。
+`0.8.0-dev.1` 是用于真实工作的源码候选，**没有发布到 npm registry**。
+不要运行 registry 安装，也不要使用 `npx steadyspec`；同名 registry 包不
+属于本项目支持的分发面。只从官方 GitHub 仓库取得源码，并固定到可信 commit。
 
 ```powershell
 git clone https://github.com/BestBlade/SteadySpec.git
@@ -118,9 +116,9 @@ Set-Location SteadySpec
 git checkout <trusted-tag-or-commit>
 git remote get-url origin
 git rev-parse HEAD
-npm run validate
+npm test
 npm pack
-npm install --global .\steadyspec-0.7.0.tgz
+npm install --global .\steadyspec-0.8.0-dev.1.tgz
 
 Set-Location D:\path\to\my-project
 steadyspec init --runtime codex --substrate docs --dry-run
@@ -166,7 +164,7 @@ steadyspec/
   CHANGELOG.md
   protocol/             # 实验协议、schema、conformance、示例与实验预注册
   docs/                 # 历史产品合同、迁移覆盖图和未预注册/未运行的全产品实验设计
-  .github/workflows/ci.yml  # Windows/Linux 源码验证
+  .github/workflows/ci.yml  # Windows/Linux 保留运行时与 package smoke
   zh/                   # 中文翻译
   recipes/
     software-sdd.md     # 方法 → 软件 SDD 的映射
@@ -186,16 +184,14 @@ steadyspec/
     assurance.js        # v0.7 参考 reducer/fingerprint/projection 进程
     cross-review.js     # v0.5 cross-agent 审查运行器
     closure.js          # v0.6 收口状态机与证据绑定
+    grounding.js        # Grounding Contract 锁、检查点与对账运行时
     human-decision-transaction.js  # fail-closed 人类决策写入
     cross-review-hook.js  # 可选 cross-review hook 集成
     docs-check.js       # 确定性 docs substrate checker
-    validate.js         # 内部包校验器
-  tests/
-    assurance-conformance.js  # 可替换实现的黑盒 conformance runner
-    portability-fixtures.js  # CRLF、realpath、别名和逃逸回归
   release-evidence/
     v0.6.1/             # 公开候选证据与机器可读状态
     v0.7.0/             # 公开协议候选证据与残余未知
+    v0.8.0/             # 有边界的开发摘要；证据门仍未通过
   schemas/              # closure/config/acceptance JSON schema
   manifest.json
   package.json
@@ -232,8 +228,8 @@ SteadySpec 采用源码分发。升级时切换到新的可信 tag/commit，重�
 
 ## 稳定性
 
-v0.7.0 仍处于 1.0 之前。Assurance protocol、schema、conformance catalog
-和参考进程都是明确的实验性表面；1.0 前可以通过新的 `protocolVersion`
+`0.8.0-dev.1` 仍是 1.0 之前的开发候选。Grounding v3、Assurance protocol、
+schema、conformance catalog 和参考进程仍是有边界或实验性的表面；1.0 前可以通过新的 `protocolVersion`
 发生不兼容变化，并必须记录在 [CHANGELOG.md](../CHANGELOG.md)。以下规范的
 软件生命周期表面打算保持稳定；要改变它们，必须由人显式决定并升级
 [PRODUCT.md](PRODUCT.md)：
@@ -266,6 +262,7 @@ v0.7.0 仍处于 1.0 之前。Assurance protocol、schema、conformance catalog
 3. [cases.jsonl](../protocol/conformance/cases.jsonl) —— 静态黑盒 case
 4. [EXPERIMENT.md](../protocol/EXPERIMENT.md) —— 尚无结果的预注册价值实验
 5. [v0.7.0 candidate evidence](../release-evidence/v0.7.0/README.md) —— 可复验结果与残余边界
+6. [v0.8.0 candidate evidence](../release-evidence/v0.8.0/README.md) —— Grounding v3、失败回放与开放的实战验证边界
 
 如果你是一个接手了装有 SteadySpec 的项目的 Agent：
 

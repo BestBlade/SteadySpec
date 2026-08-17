@@ -22,6 +22,9 @@ One of SteadySpec's five outward verbs: explore -> propose -> apply -> verify ->
 4. Public docs or section anchors cited by the proposed archive.
 5. Any v0.4 capability-lane artifacts: direction map, selection findings, evidence contract, trust checkpoint notes about mainline credibility, parked directions, rejected directions, and qualitative evidence source labels.
 6. Any cross-agent review artifacts or claims under `cross-agent/`.
+7. For Level 2-3, Grounding Match, repository-fact question/rescue counts,
+   major structural reset count, outcome evidence, claim boundary,
+   and the verify-phase grounding check result.
 
 ## Gates (must pass in order; any STOP halts archive write)
 
@@ -36,7 +39,7 @@ for every substrate, not only docs mode:
    change-relative `path.md#markdown-anchor`; read back the target file and
    heading inside the active change. Docs mode additionally enforces this
    existence check deterministically.
-3. Read `trust-checkpoint.md`. Intent Match, Delegation Review, Evidence
+3. Read `trust-checkpoint.md`. Intent Match, Grounding Match, Delegation Review, Evidence
    Credibility, Risk Routing Review, and Debt/Fallback Visibility must all be
    `pass`, and Recommended Next must be `archive`. A missing checkpoint, any
    `gap`/`blocked`/`misclassified` gate, or any other recommendation STOPs
@@ -49,6 +52,10 @@ valid reference does not authenticate its author or prove the decision wise.
 Run `steadyspec delegation-check --change <repo-relative-change-path> --phase archive --json` before rendering or moving archive truth. A non-zero result
 stops archive. The archive transaction binds the directly read proposal/trust
 fingerprint and rechecks it on commit and recovery.
+For Level 2-3 this readback includes `steadyspec grounding check --phase verify`;
+an active/re-ground-required state, non-zero question/rescue/reset
+metric, or Grounding Match other than `pass` stops archive even when behavior
+tests and Intent Match are green.
 
 Before the five ordinary archive gates, archive-flow applies the optional v0.6
 closure pre-gate. This is still the `archive` verb; `closure` remains a
@@ -122,7 +129,11 @@ For v0.4 capability-lane changes, completeness also requires preserving promoted
 Before writing archive.md:
 
 1. Verify that citations to document sections resolve to real headings or anchors. Missing anchors are STOP, not prose cleanup.
-2. Check whether the archive converts fallback, accepted debt, or unverified manual checks into proof. If yes, STOP and rewrite the claim.
+2. Check whether the archive converts fallback, accepted debt, unverified
+   manual checks, packet completeness, or honest drift
+   history into proof. If yes, STOP and rewrite the claim. Preserve corrections
+   and rescue/reset observations as telemetry, not design correctness, causal
+   prevention, delivery value, or general effectiveness.
 3. Surface cross-change doc staleness candidates as strategy-rollup input. Do not auto-edit docs and do not block archive by default unless a must-update doc from Gate 2 is unresolved.
 4. Treat structural rot findings only as external proof input. Do not invent linter, complexity, or architecture metrics inside archive-flow.
 5. Treat the v0.5 cross-review lane as single-user Windows support; on macOS/Linux, carry missing POSIX smoke evidence as a future cross-platform limitation instead of claiming reviewer execution support. Two-agent consensus requires auxiliary findings, primary moderation, and same-peer final convergence for rejected or downgraded P1/P2 findings; it does not require third-party arbitration.
@@ -190,3 +201,6 @@ The verb's report contains:
 - **FM-anchor-fiction:** archive citations must not point to headings or anchors that do not exist.
 - **FM-risk-misclassification:** archive must not close when a hard high-risk trigger was treated as low-risk agent-owned work.
 - **FM-parked-directions-erased:** archive must preserve parked alternatives and reopen triggers instead of rewriting the winning mainline as if no serious alternatives existed.
+- **FM-grounding-packet-as-value:** archive must not turn Grounding Contract
+  completeness or well-documented corrections into
+  evidence that the original direction was grounded or the product effective.

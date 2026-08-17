@@ -308,19 +308,17 @@ Because the command does not reconstruct all cycle artifacts, legacy
 
 ## 11. Conformance boundary
 
-`tests/assurance-conformance.js` accepts an implementation executable and argv
-prefix and invokes the process contract. It does not import the reference
-reducer. Static cases are labeled with `core` or `v06-projection` profiles and
-carry expected state/error/fingerprint assertions. A custom implementation runs
-only `core` by default; `--include-v06-projection` explicitly opts into the
-legacy extension. The bundled reference run MUST pass both profiles, and the
-core profile MUST reject the bundled always-ready mutant.
+`protocol/conformance/cases.jsonl` is the implementation-neutral process
+contract catalog. Static cases are labeled with `core` or `v06-projection`
+profiles and carry expected state/error/fingerprint assertions. A custom
+implementation should run `core`; implementations that expose SteadySpec's
+optional v0.6 state projection may additionally run the legacy extension.
 
-For every reduction output, the runner validates the complete strict result
-schema (including required fields, nested shapes, and additional-property
-rejection) and independently recomputes `resultFingerprint`. This duplicates a
-small canonicalization verifier at the process boundary; it does not import
-reducer internals.
+SteadySpec does not ship the development conformance runner or mutant programs.
+An external black-box harness consuming the catalog MUST validate the complete
+strict result schema (including required fields, nested shapes, and
+additional-property rejection) and independently recompute
+`resultFingerprint`; it must not import reducer internals.
 
 Conformance proves only the declared trace/process cases. It does not prove
 real-world effectiveness or protocol value; that is the experiment boundary.

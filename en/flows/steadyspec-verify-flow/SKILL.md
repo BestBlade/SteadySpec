@@ -28,6 +28,10 @@ The trust checkpoint for SteadySpec v0.3. This skill is an orchestration of prim
 7. If `.steadyspec/closure.json` exists, the acceptance profile,
    `closure/state.json`, current cycle records, and `steadyspec closure
    --change <change-id-or-path> --check --json` output.
+8. For Level 2-3, `grounding.md`, `grounding-lock.json`, the fingerprinted
+   `grounding-state.json`, every `## Grounding Reconciliation` row, and the
+   outcome observations for repository-fact questions, repository-fact rescue,
+   and major structural reset.
 
 ## Checkpoint gates
 
@@ -58,6 +62,32 @@ On every substrate, run `steadyspec delegation-check --change <repo-relative-cha
 verified/archive recommendation. This direct artifact readback checks structural
 delegation lineage; it does not prove the work correct or authenticate the
 human named by an authority record.
+
+### Gate 1.5: Grounding Match
+
+Assess Grounding Match separately from Intent Match and Evidence Credibility.
+Run `steadyspec grounding check --change <repo-relative-change-path> --phase verify --json`
+for Level 2-3 and stop on non-zero. A pass requires a fingerprint-valid
+`reconciled` state, machine-matching per-path evidence, zero unresolved
+parallel/owner/dependency/compatibility concerns, and concrete Grounding Outcome
+observations. Compilation or behavior GREEN does not override a structural
+mismatch.
+
+Record these metrics as observations, not self-awarded success points:
+
+- repository-fact question count: the Agent asked the human for a code/data/
+  history fact reasonably discoverable in the repository;
+- repository-fact rescue count: a human supplied a code/data/history fact the
+  Agent could reasonably have recovered;
+- major structural reset count: whole-direction/file revert, owner relocation,
+  or removal of a new parallel abstraction/pipeline;
+
+Any non-zero metric blocks Grounding Match for the claimed
+first-direction result. Preserve a `legacy-prevention-gap` when applicable; an
+honest correction record is valuable telemetry but is not proof that the gate
+prevented the mistake. The claim boundary must explicitly say packet
+completeness does not prove semantic correctness, causality, or general
+effectiveness.
 
 ### Gate 2: evidence credibility
 
@@ -223,12 +253,18 @@ Minimum shape:
 |-------|-------|
 | Change | <change id> |
 | Intent Match | pass|gap|blocked |
+| Grounding Match | pass|gap|blocked |
 | Delegation Review | pass|misclassified|blocked |
 | Evidence Credibility | pass|gap|blocked |
 | Risk Routing Review | pass|misclassified|blocked |
 | Debt/Fallback Visibility | pass|gap|blocked |
 | Recommended Next | continue|archive|handoff|re-open-intent|stop |
 ```
+
+Also persist exactly one `## Grounding Outcome` Field/Value table containing
+repository-fact question/rescue counts, major structural reset count, outcome
+evidence, and claim boundary. `archive` requires Grounding Match `pass` in addition to the existing
+trust dimensions.
 
 Also include:
 
@@ -283,3 +319,6 @@ The verb's report contains:
 - **FM-risk-rubberstamp:** do not accept agent-owned low-risk classification for a hard high-risk trigger.
 - **FM-clean-handoff:** handoff must preserve debt, fallback, drift, and pending decisions instead of making the state look cleaner than it is.
 - **FM-mainline-unsupported:** a mainline decision is not credible just because work happened nearby. The evidence must name and support the actual claim, with limits.
+- **FM-grounding-packet-as-delivery:** complete grounding/reconciliation files
+  or an honest drift history do not establish that the first direction used the
+  right seam. Grounding Match follows outcome/state evidence, not packet size.

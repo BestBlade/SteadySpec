@@ -35,8 +35,22 @@ cannot self-authorize them.
    This is path readback at check time, not hostile-host attestation or
    post-check race prevention.
 3. Read existing context and prior decisions.
-4. If direction, boundary, validation, or architecture can drift, use [governed-proposal-path.md](references/governed-proposal-path.md) before writing artifacts.
-5. Write intent and the delegation boundary defined in
+4. Classify the work as Level 0-1 light or Level 2-3 full governed. For full
+   governed work, run the Grounding phase before writing ready proposed means:
+   use `steadyspec-context-archaeology` to create compact Grounding Contract v3,
+   source-bind the candidate responsibility and strongest competitor, record
+   consequential Consumer and Provider fields, and reach zero unresolved
+   repository facts. Repository facts remain Agent work. Human escalation is
+   limited to source-irreducible product/domain/risk/authority decisions and
+   blocks readiness until resolved.
+5. Run `steadyspec grounding prepare --change <repo-relative-change-path>
+   --phase proposal --json`. A non-zero result blocks ready status. Bind the
+   returned fingerprint, work class, behavior surface, status, and zero
+   unresolved count in proposal `## Grounding Readiness`. The deterministic
+   check proves structure, source resolution/freshness, and binding only, not
+   correct interpretation or best design.
+6. If direction, boundary, validation, or architecture can drift, use [governed-proposal-path.md](references/governed-proposal-path.md) before writing artifacts.
+7. Write intent and the delegation boundary defined in
    `ARTIFACT_CONTRACT.md`:
    - problem
    - desired behavior
@@ -44,10 +58,10 @@ cannot self-authorize them.
    - non-goals
    - assumptions
    - evidence required
-6. Write implementation tasks as vertical slices when possible.
+8. Write implementation tasks as vertical slices when possible.
    Do not write horizontal layers when one vertical slice can prove behavior.
-7. Write stop conditions: what must pause apply and update intent.
-8. Carry unresolved findings into design/tasks instead of hiding them in confident language.
+9. Write stop conditions: what must pause apply and update intent.
+10. Carry unresolved findings into design/tasks instead of hiding them in confident language.
    Do not invent decisions that exploration, debate, code, or user confirmation did not justify.
 
 Report the pre-write path-preflight result, artifact locations, key boundary,
@@ -59,3 +73,7 @@ evidence plan, stop conditions, and readiness for `steadyspec-apply`.
 - Fails when tasks encode horizontal layers instead of proofable slices.
 - Fails when implementation detail is written as if it were a durable decision.
 - Fails when any proposal artifact is written before a passing code-owned path preflight.
+- Fails when a full-governed proposal becomes ready without grounded source binding and zero unresolved grounding findings.
+- Fails when greenfield is used as a synonym for “no repository reading needed.”
+- Fails when citation count substitutes for a bounded responsibility path or falsifier outcome.
+- Fails when an existing-system proposal has no competing responsibility challenge, lacks source-bound Consumer/Provider claims, asks the human for repository facts, or implements while such a fact remains unresolved.

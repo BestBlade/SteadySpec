@@ -1,16 +1,23 @@
 {
   "schemaVersion": 1,
   "name": "steadyspec-docs",
-  "version": 2,
+  "version": 3,
+  "groundingContractVersion": 3,
+  "groundingTransactionVersion": 1,
+  "governanceApplicability": {
+    "fullGoverned": ["level-2", "level-3"],
+    "lightPathExempt": ["level-0", "level-1"]
+  },
   "changeDirPattern": "^\\d+-[a-z0-9][a-z0-9-]*$",
   "phases": {
     "proposal": {
-      "requiredFiles": ["proposal.md"],
+      "requiredFiles": ["proposal.md", "grounding.md", "grounding-lock.json"],
       "requiredAnchors": {
         "proposal.md": [
           "## Intent",
           "## Delegation Boundary",
           "## Challenge Resolution",
+          "## Grounding Readiness",
           "## Boundary",
           "## Evidence Required",
           "## Stop Conditions",
@@ -22,7 +29,11 @@
     },
     "apply": {
       "requiresProposal": true,
+      "requiredFiles": ["grounding-state.json", "grounding-slice-plan.json"],
       "completedTasksRequire": ["evidence.md"],
+      "requiredAnchors": {
+        "evidence.md": ["## Grounding Reconciliation"]
+      },
       "evidenceFields": [
         "Proof Command",
         "Result",
@@ -39,11 +50,19 @@
       "trustFields": [
         "Change",
         "Intent Match",
+        "Grounding Match",
         "Delegation Review",
         "Evidence Credibility",
         "Risk Routing Review",
         "Debt/Fallback Visibility",
         "Recommended Next"
+      ],
+      "groundingOutcomeFields": [
+        "Repository-fact question count",
+        "Repository-fact rescue count",
+        "Major structural reset count",
+        "Outcome evidence",
+        "Claim boundary"
       ]
     },
     "archive": {
@@ -53,6 +72,7 @@
         "archive.md": [
           "## Final Decisions",
           "## Intent Match",
+          "## Grounding Match",
           "## Evidence Summary",
           "## Accepted Debt And Fallback",
           "## Drift And Re-Slice Events",
@@ -61,12 +81,20 @@
           "## Durable Truth Gates",
           "## Follow-Up And Re-Open Triggers"
         ]
-      }
+      },
+      "preserveFromTrustCheckpoint": [
+        "Grounding Match",
+        "Repository-fact question count",
+        "Repository-fact rescue count",
+        "Major structural reset count",
+        "Outcome evidence",
+        "Claim boundary"
+      ]
     }
   },
   "resultSeverities": ["error", "warning", "info"],
   "legacyPolicy": {
-    "missingSchemaVersion": "warning",
+    "missingSchemaVersion": "warning-and-not-v3-ready",
     "autoMigration": false
   }
 }

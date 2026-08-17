@@ -27,6 +27,24 @@ Hard Constraints, Challengeable Assumptions, Proposed Means, Delegated
 Decisions, and Challenge Resolution. The prompt is source material, not a
 monolithic authority statement.
 
+## Grounding Before Commitment
+
+For Level 2-3 work, SDD also answers what current-system facts constrain the
+proposed means before implementation begins. Compact Grounding Contract v3
+source-binds the candidate responsibility and strongest competitor,
+consequential Consumer/Provider claims, unresolved repository facts, and any
+legitimate human escalation.
+
+Technical facts that are repository-discoverable remain Agent work. Human escalation is
+for source-irreducible product, domain, risk, or authority choices, not for
+identifying which module owns state or which data path already exists. An
+unresolved repository fact blocks implementation instead of becoming a human
+question. Level 0-1 work retains the lighter task-and-proof route.
+
+A source-lock checker can prove declared structure, resolution, freshness, and
+binding. It cannot prove semantic understanding, design quality, human
+acceptance, or general effectiveness.
+
 ## SDD Keeps Scope Hard
 
 Inside the selected design scope, every important branch needs one of:

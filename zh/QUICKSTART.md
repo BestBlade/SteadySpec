@@ -48,50 +48,28 @@ SteadySpec 在人类仍承担外部现实责任的条件下治理 Agent 委托�
 ```bash
 node bin/assurance.js reduce --trace protocol/examples/empty-trace.json --json
 node bin/assurance.js reduce --trace protocol/examples/minimal-ready-trace.json --json
-npm run validate:assurance
 ```
 
 第一条输入合法，但状态是 `target-required`；退出码 0 表示 trace 合法，
 不是 ready。第二条完整的合成 trace 会得到 `ready-for-human`，但它不是
-本仓库正确性的证据。suite 运行 53 个静态黑盒 case：51 个
-model-independent core case，加两个显式 v0.6 projection extension case；
-并确认 always-ready 假实现不能通过 core profile，同时也会拒绝缺字段或
-伪造 result fingerprint 的实现。这里不需要安装技能、初始化项目、编辑
-closure 配置或登录 Agent。
+本仓库正确性的证据。运行这两个直接示例不需要安装技能、初始化项目、
+编辑 closure 配置或登录 Agent。
 真实 trace 结构见
 [ASSURANCE_PROTOCOL.md](../protocol/ASSURANCE_PROTOCOL.md)。
 
-要把另一个实现当作外部进程测试，可先看 runner 帮助，再逐项传入
-executable 与 argv prefix：
-
-```bash
-node tests/assurance-conformance.js --help
-node tests/assurance-conformance.js --implementation node --arg bin/assurance.js
-```
-
-自定义实现默认只跑 51-case `core` profile。若该进程也实现 SteadySpec 的
-可选 v0.6 state projection，可显式加入两个 extension case：
-
-```bash
-node tests/assurance-conformance.js --implementation node --arg bin/assurance.js --include-v06-projection
-```
-
-下面两个负对照都应以非零退出：一个故意把所有 trace 都声称为 ready，
-另一个删除必要结果字段或伪造 result fingerprint：
-
-```bash
-node tests/assurance-conformance.js --implementation node --arg tests/fixtures/assurance/always-ready.js
-node tests/assurance-conformance.js --implementation node --arg tests/fixtures/assurance/incomplete-result.js
-```
+53 个静态 case 仍保留在 `protocol/conformance/cases.jsonl`：51 个 `core`
+case，加两个显式 `v06-projection` extension。SteadySpec 不再随产品分发
+开发期 runner 和负对照程序。外部黑盒 harness 可以消费这份 catalog 与严格
+schema，但其结果仍只是进程合同证据，不是产品有效性证据。
 
 protocol/schema/conformance 在 1.0 前都是实验性表面，可能通过新的
 `protocolVersion` 发生不兼容变化。
 
 ## 安装
 
-v0.7.0 **没有发布到 npm registry**。不要运行 registry 安装，也不要使用
-`npx steadyspec`。只从官方 GitHub 仓库取得源码并固定到可信 tag 或
-commit，然后验证、打包并安装本地 tarball：
+`0.8.0-dev.1` 是用于真实工作的源码候选，**没有发布到 npm registry**。
+不要运行 registry 安装，也不要使用 `npx steadyspec`。只从官方 GitHub
+仓库取得源码并固定到可信 commit，然后验证、打包并安装本地 tarball：
 
 ```powershell
 git clone https://github.com/BestBlade/SteadySpec.git
@@ -101,9 +79,9 @@ git remote get-url origin
 git rev-parse HEAD
 
 node --version  # 必须为 18 或更高
-npm run validate
+npm test        # 只做 CLI 入口 smoke
 npm pack
-npm install --global .\steadyspec-0.7.0.tgz
+npm install --global .\steadyspec-0.8.0-dev.1.tgz
 steadyspec --help
 ```
 
@@ -197,7 +175,7 @@ steadyspec closure --change <change> --recover-previous --reason "<检查损坏�
 steadyspec closure --change <change> --reset --reason "<开启新 lineage 的理由>" --json
 ```
 
-`auto` 也只能处理配置允许的低风险切片。范围变化、需求缩减、公共/安全/数据等高风险语义、proof 策略变化、证据缺口、环境失败、无法收敛和残余未知仍归人。`candidate-ready` 不是接受、合并、归档、发布或真理。v0.6 closure 的运行边界仍是 Windows 单用户；当前 v0.7 候选的本地结果见 [公开候选证据](../release-evidence/v0.7.0/README.md)，它不替代精确远端 SHA 的 Windows/Linux CI、tag、GitHub Release 或人的发布决定。
+`auto` 也只能处理配置允许的低风险切片。范围变化、需求缩减、公共/安全/数据等高风险语义、proof 策略变化、证据缺口、环境失败、无法收敛和残余未知仍归人。`candidate-ready` 不是接受、合并、归档、发布或真理。v0.6 closure 的运行边界仍是 Windows 单用户；当前 dev0.8 候选的有界结果见 [v0.8 候选证据](../release-evidence/v0.8.0/README.md)，它不替代失败回放的关闭、精确远端 SHA 的 Windows/Linux CI、tag、GitHub Release 或人的发布决定。
 
 ## 五个动词
 
@@ -315,6 +293,7 @@ Remove-Item -LiteralPath .steadyspec -Recurse -ErrorAction SilentlyContinue
 
 - [ASSURANCE_PROTOCOL.md](../protocol/ASSURANCE_PROTOCOL.md) —— 实验协议的规范状态与边界。
 - [v0.7.0 候选证据](../release-evidence/v0.7.0/README.md) —— 可复验命令、结果和未覆盖项。
+- [v0.8.0 候选证据](../release-evidence/v0.8.0/README.md) —— Grounding v3、失败回放与待验证的实战边界。
 - [SCOPE.md](SCOPE.md) —— Agent 级别矩阵、单开发者假设、SteadySpec 不承诺什么。
 - [PRODUCT.md](PRODUCT.md) —— 产品目的、稳定原则、当前软件参考生命周期和演进边界。
 - [METHOD.md](METHOD.md) —— 可移植的反漂移方法。五个动词是规范的软件生命周期；领域无关方法还能迁移到软件之外。

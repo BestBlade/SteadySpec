@@ -1,4 +1,4 @@
-schemaVersion: 1
+schemaVersion: 2
 
 # Proposal: <title>
 
@@ -26,6 +26,20 @@ schemaVersion: 1
 
 Authority Ref must target an existing Markdown heading inside this change. It
 records structural lineage, not actor authentication or semantic correctness.
+
+## Grounding Readiness
+
+| Field | Value |
+|-------|-------|
+| Grounding Contract | `grounding.md` |
+| Grounding Status | <draft/investigating/needs-human/grounded> |
+| Grounding fingerprint | <sha256 fingerprint from `steadyspec grounding prepare --phase proposal`> |
+| Work class | <full-governed-existing-system/full-governed-greenfield/full-governed-non-code> |
+| Behavior surface | <smallest affected producer/consumer/owner/contract path> |
+| Unresolved grounding count | <integer> |
+
+`Delegation Status: ready` is not apply readiness without `Grounding Status:
+grounded`, zero unresolved grounding findings, and the matching machine lock.
 
 ## Boundary
 

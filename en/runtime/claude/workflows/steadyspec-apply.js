@@ -92,7 +92,7 @@ function concreteAuthorityRef(value) {
 }
 
 function docsProposalSchemaPrefix(substrate) {
-  return substrate === "docs" ? "schemaVersion: 1\n\n" : ""
+  return substrate === "docs" ? "schemaVersion: 2\n\n" : ""
 }
 
 function canonicalActiveChangePath(value) {
@@ -292,6 +292,45 @@ async function runDelegationArtifactCheck(changeRoot, artifactPhase, workflowPha
 }
 // END DELEGATION ARTIFACT CHECK
 
+// BEGIN GROUNDING TRANSACTION CHECK
+const GROUNDING_COMMAND_OBSERVATION_SCHEMA = {
+  type: 'object',
+  properties: {
+    executedArgv: { type: 'array', items: { type: 'string' } },
+    exitCode: { type: 'number' },
+    stdout: { type: 'string' },
+    stderr: { type: 'string' },
+    extraCommands: { type: 'boolean' },
+  },
+  required: ['executedArgv', 'exitCode', 'stdout', 'stderr', 'extraCommands'],
+}
+
+async function runGroundingTransaction(action, changeRoot, workflowPhase, sliceId = '') {
+  const argv = ['steadyspec', 'grounding', action, '--change', changeRoot]
+  if (action === 'prepare' || action === 'check') argv.push('--phase', 'apply')
+  if (action === 'slice-start' || action === 'slice-reconcile') argv.push('--slice', sliceId)
+  argv.push('--json')
+  const observation = await agent(
+    `Execute exactly one SteadySpec grounding process without a shell. This command may mutate only its declared machine grounding artifact when action is prepare, slice-start, or slice-reconcile.\n\nEXACT ARGV JSON:\n${JSON.stringify(argv)}\n\nDo not run any other command. Return exact argv, exit code, stdout, stderr, and extraCommands=true if anything else ran.`,
+    { label: `grounding-${action}-${sliceId || 'apply'}`, phase: workflowPhase, schema: GROUNDING_COMMAND_OBSERVATION_SCHEMA },
+  )
+  const errors = []
+  if (!observation || JSON.stringify(observation.executedArgv) !== JSON.stringify(argv)) errors.push('grounding-command-argv-mismatch')
+  if (observation?.extraCommands !== false) errors.push('grounding-command-extra-command')
+  if (String(observation?.stderr || '').trim()) errors.push('grounding-command-stderr-not-empty')
+  let report = null
+  try { report = JSON.parse(observation?.stdout || '') } catch (error) { errors.push('grounding-command-json-invalid') }
+  if (observation?.exitCode !== 0 || report?.ok !== true) errors.push(`grounding-${action}-not-ready`)
+  const expectedChangePath = String(changeRoot || '').replace(/\\/g, '/').replace(/^\.\//, '')
+  if (report?.changePath !== expectedChangePath) errors.push('grounding-command-change-identity-mismatch')
+  if (!Array.isArray(report?.results)) errors.push('grounding-command-report-shape-invalid')
+  if (action.startsWith('slice-') && report?.action !== action) errors.push('grounding-command-action-mismatch')
+  if ((action === 'prepare' || action === 'check') && report?.phase !== 'apply') errors.push('grounding-command-phase-mismatch')
+  if (report?.state && !/^sha256:[a-f0-9]{64}$/.test(report.state.checkpointFingerprint || '')) errors.push('grounding-command-state-fingerprint-invalid')
+  return { ok: errors.length === 0, errors, report, observationBoundary: 'exact-process-observation-by-agent-not-host-attestation' }
+}
+// END GROUNDING TRANSACTION CHECK
+
 const CHANGE_CONTEXT_SCHEMA = {
   type: 'object',
   properties: {
@@ -303,6 +342,9 @@ const CHANGE_CONTEXT_SCHEMA = {
     specsDir: { type: 'string' },
     designPath: { type: 'string' },
     substrateType: { type: 'string', enum: ['openspec', 'docs', 'meta', 'custom', 'none'] },
+    groundingRequired: { type: 'boolean' },
+    groundingStateStatus: { type: 'string', enum: ['absent', 'applying', 'slice-active', 'reconciled', 're-ground-required', 'invalid'] },
+    groundingActiveSliceId: { type: 'string' },
     intent: { type: 'string' },
     delegationBoundary: DELEGATION_BOUNDARY_SCHEMA,
     boundary: {
@@ -345,7 +387,69 @@ const CHANGE_CONTEXT_SCHEMA = {
     },
     evidenceSource: EVIDENCE_SOURCE_SCHEMA,
   },
-  required: ['changeId', 'changeDir', 'proposalPath', 'evidencePath', 'substrateType', 'intent', 'delegationBoundary', 'slices', 'evidenceSource'],
+  required: ['changeId', 'changeDir', 'proposalPath', 'evidencePath', 'substrateType', 'groundingRequired', 'groundingStateStatus', 'groundingActiveSliceId', 'intent', 'delegationBoundary', 'slices', 'evidenceSource'],
+}
+
+const GROUNDING_SLICE_PLAN_SCHEMA = {
+  type: 'object',
+  properties: {
+    schemaVersion: { type: 'number' },
+    contractVersion: { type: 'number' },
+    recordType: { type: 'string' },
+    changeId: { type: 'string' },
+    sliceId: { type: 'string' },
+    behavior: { type: 'string' },
+    proofSignal: { type: 'string' },
+    coverageLimit: { type: 'string' },
+    allowedPaths: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { path: { type: 'string' }, mode: { type: 'string', enum: ['edit', 'observe'] }, basisIds: { type: 'array', items: { type: 'string' } } },
+        required: ['path', 'mode', 'basisIds'],
+      },
+    },
+    expectedSemanticDeltas: {
+      type: 'object',
+      properties: {
+        noveltyIds: { type: 'array', items: { type: 'string' } },
+        ownerDependency: {
+          type: 'object',
+          properties: { status: { type: 'string', enum: ['none', 'change'] }, basisIds: { type: 'array', items: { type: 'string' } }, summary: { type: 'string' } },
+          required: ['status', 'basisIds', 'summary'],
+        },
+        compatibilityCases: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { case: { type: 'string' }, treatment: { type: 'string', enum: ['preserve', 'change'] }, basisIds: { type: 'array', items: { type: 'string' } } },
+            required: ['case', 'treatment', 'basisIds'],
+          },
+        },
+      },
+      required: ['ownerDependency'],
+    },
+  },
+  required: ['schemaVersion', 'contractVersion', 'recordType', 'changeId', 'sliceId', 'behavior', 'proofSignal', 'coverageLimit', 'allowedPaths', 'expectedSemanticDeltas'],
+}
+
+const GROUNDING_RECONCILIATION_ROWS_SCHEMA = {
+  type: 'object',
+  properties: {
+    rows: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          slice: { type: 'string' }, changedSurface: { type: 'string' }, plannedBasis: { type: 'string' },
+          ownerDependencyDelta: { type: 'string' }, compatibilityDelta: { type: 'string' },
+          parallelTruthPathCheck: { type: 'string' }, result: { type: 'string', enum: ['reconciled', 're-ground-required'] },
+        },
+        required: ['slice', 'changedSurface', 'plannedBasis', 'ownerDependencyDelta', 'compatibilityDelta', 'parallelTruthPathCheck', 'result'],
+      },
+    },
+  },
+  required: ['rows'],
 }
 
 const SLICE_RESULT_SCHEMA = {
@@ -551,6 +655,47 @@ function parseEvidenceEvents(text, heading, fields, view) {
   return events
 }
 
+const GROUNDING_RECONCILIATION_HEADER = ['Slice', 'Changed surface', 'Planned basis', 'Owner/dependency delta', 'Compatibility delta', 'Parallel truth/path check', 'Result']
+
+function parseGroundingReconciliationRows(text) {
+  const marker = '## Grounding Reconciliation'
+  const start = String(text || '').indexOf(marker)
+  if (start < 0) return []
+  const remainder = String(text).slice(start + marker.length)
+  const nextHeading = remainder.search(/^## /m)
+  const section = nextHeading >= 0 ? remainder.slice(0, nextHeading) : remainder
+  const rows = []
+  for (const line of section.split(/\r?\n/)) {
+    const cells = splitMarkdownRow(line)
+    if (cells.length !== 7 || cells[0] === 'Slice' || /^-+$/.test(cells[0])) continue
+    const row = {}
+    GROUNDING_RECONCILIATION_HEADER.forEach((field, index) => { row[field] = String(cells[index] || '').replace(/^`|`$/g, '') })
+    rows.push(row)
+  }
+  return rows
+}
+
+function renderGroundingReconciliationRows(rows) {
+  if (!(rows || []).length) return ''
+  const rendered = rows.map(row => `| ${row.Slice} | \`${row['Changed surface']}\` | ${row['Planned basis']} | ${row['Owner/dependency delta']} | ${row['Compatibility delta']} | ${row['Parallel truth/path check']} | ${row.Result} |`).join('\n')
+  return `\n## Grounding Reconciliation\n\n| ${GROUNDING_RECONCILIATION_HEADER.join(' | ')} |\n|---|---|---|---|---|---|---|\n${rendered}\n`
+}
+
+function upsertGroundingReconciliation(text, incomingRows, sliceId) {
+  const existing = parseGroundingReconciliationRows(text).filter(row => row.Slice !== sliceId)
+  const marker = '## Grounding Reconciliation'
+  const raw = String(text || '')
+  const start = raw.indexOf(marker)
+  let without = raw
+  if (start >= 0) {
+    const remainder = raw.slice(start + marker.length)
+    const next = remainder.search(/^## /m)
+    const end = next >= 0 ? start + marker.length + next : raw.length
+    without = `${raw.slice(0, start).trimEnd()}\n\n${raw.slice(end).trimStart()}`.trimEnd()
+  }
+  return `${without}${renderGroundingReconciliationRows([...existing, ...incomingRows])}\n`
+}
+
 function parsePreservedEvidence(text, view) {
   const pattern = /<!-- steadyspec-preserved-evidence-json-v1 ([\s\S]*?) -->/g
   for (const match of text.matchAll(pattern)) {
@@ -581,6 +726,7 @@ function normalizeEvidenceDocument(source) {
     slices: [],
     driftEvents: [],
     reSliceEvents: [],
+    groundingReconciliations: [],
     preservedSources: [],
     gaps: [],
     warnings: [],
@@ -597,6 +743,7 @@ function normalizeEvidenceDocument(source) {
   }
 
   const parseText = checked.source.content.replace(/^\uFEFF/, "")
+  view.groundingReconciliations = parseGroundingReconciliationRows(parseText)
   parsePreservedEvidence(parseText, view)
   const sliceMatches = [...parseText.matchAll(/^## Slice ([^:\r\n]+):[ \t]*(.*)$/gm)]
   const hasCanonicalTable = parseText.includes("| Field | Value |") && sliceMatches.length > 0
@@ -780,6 +927,7 @@ ${driftRows}
 | Timestamp | Slice | Type | Risk | Owner | Impact |
 |-----------|-------|------|------|-------|--------|
 ${reSliceRows}
+${renderGroundingReconciliationRows(view.groundingReconciliations || [])}
 
 ## Summary
 
@@ -1232,9 +1380,17 @@ const context = await agent(
 
    7. Record the substrate type: "openspec" if openspec/changes/ is the parent, "docs" if docs/changes/, "meta" if .meta/changes/, "custom" if explicit changeDir was provided, "none" if no substrate.
 
-   8. Mark each slice's status: "complete" if evidence exists for it, "in-progress" if evidence is partial, "pending" otherwise.
+   8. Determine grounding transaction state. Set groundingRequired=true when
+      grounding.md / Grounding Readiness identifies full-governed Level 2-3
+      work; light Level 0-1 work is false. If required, read
+      grounding-state.json without changing it and return groundingStateStatus
+      plus its activeSlice.sliceId when present. Missing state is "absent";
+      malformed or unsupported state is "invalid". Do not infer a clean state
+      from a complete-looking evidence.md.
 
-   9. List prior drift events from evidence.md (timestamp, slice, type, action taken).`,
+   9. Mark each slice's status: "complete" if evidence exists for it, "in-progress" if evidence is partial, "pending" otherwise.
+
+   10. List prior drift events from evidence.md (timestamp, slice, type, action taken).`,
   { label: 'gather-context', phase: 'Gather', schema: CHANGE_CONTEXT_SCHEMA }
 )
 
@@ -1325,7 +1481,10 @@ if (!evidenceIdentity.ok) {
   }
 }
 
-const priorEvidenceView = normalizeEvidenceDocument(context.evidenceSource)
+let currentEvidenceText = context.evidenceSource?.status === 'present'
+  ? context.evidenceSource.content
+  : `# Evidence Record: ${changeId}\n\nschemaVersion: 1\n`
+let priorEvidenceView = normalizeEvidenceDocument(context.evidenceSource)
 if (priorEvidenceView.blockingErrors.length > 0) {
   return {
     error: 'evidence-source-blocked',
@@ -1357,8 +1516,41 @@ const driftEvents = resumedIntentTransaction ? [{
 const reSliceEvents = []
 let stopRequested = false
 
+let groundingCheckpoint = null
+if (context.groundingRequired && pendingSlices.length > 0) {
+  if (context.groundingStateStatus === 'invalid' || context.groundingStateStatus === 're-ground-required') {
+    return {
+      error: 'grounding-state-blocked', status: 'blocked', changeId,
+      groundingStateStatus: context.groundingStateStatus,
+      recommendedNext: 'Repair or legitimately re-ground the active change and prepare a new proposal/lock binding; do not continue consequential edits.',
+    }
+  }
+  if (context.groundingStateStatus === 'slice-active') {
+    const expectedResumeSlice = `slice-${pendingSlices[0]?.index}`
+    if (context.groundingActiveSliceId !== expectedResumeSlice) {
+      return {
+        error: 'grounding-active-slice-mismatch', status: 'blocked', changeId,
+        activeSliceId: context.groundingActiveSliceId, expectedResumeSlice,
+        recommendedNext: 'Resume and reconcile the exact active slice before routing another slice.',
+      }
+    }
+    groundingCheckpoint = { resumedActiveSlice: true, sliceId: expectedResumeSlice }
+  } else {
+    groundingCheckpoint = await runGroundingTransaction('prepare', activeIdentity.activeRoot, 'Slice')
+    if (!groundingCheckpoint.ok) {
+      return {
+        error: 'grounding-apply-prepare-failed', status: 'blocked', changeId,
+        groundingErrors: groundingCheckpoint.errors, groundingReport: groundingCheckpoint.report,
+        observationBoundary: groundingCheckpoint.observationBoundary,
+        recommendedNext: 'Restore a fresh proposal, grounding packet, and lock before implementation.',
+      }
+    }
+  }
+}
+
 for (let i = 0; i < pendingSlices.length && !stopRequested; i++) {
   const slice = pendingSlices[i]
+  const groundingSliceId = `slice-${slice.index}`
   log(`--- Slice ${slice.index}: ${slice.behavior} ---`)
 
   // Step 1: Define the proof signal
@@ -1405,6 +1597,55 @@ for (let i = 0; i < pendingSlices.length && !stopRequested; i++) {
   }
 
   log(`Proof: ${proofDef.proofSignal} (limit: ${proofDef.coverageLimit})`)
+
+  if (context.groundingRequired && !(groundingCheckpoint?.resumedActiveSlice && i === 0)) {
+    const plan = await agent(
+      `Prepare the exact machine slice plan for ${groundingSliceId} before any implementation or RED command.
+
+       Active change: ${activeIdentity.activeRoot}
+       Change id: ${changeId}
+       Behavior: ${slice.behavior}
+       Proof signal: ${proofDef.proofCommand}
+       Coverage limit: ${proofDef.coverageLimit}
+
+       Read grounding.md and grounding-lock.json. Return a grounding-slice-plan
+       schema v1 object with recordType="grounding-slice-plan", exact changeId
+       and sliceId, all repository-relative edit/observe paths this slice may
+       touch, grounding observation basis IDs for each path, and
+       owner/dependency treatment. Include novelty IDs or compatibility cases
+       only when this slice actually introduces them. Do not invent IDs. A broad directory or catch-all
+       path is invalid; name bounded files. Do not edit any file.`,
+      { label: `grounding-plan-${groundingSliceId}`, phase: 'Slice', schema: GROUNDING_SLICE_PLAN_SCHEMA },
+    )
+    if (!plan) {
+      return { error: 'grounding-slice-plan-missing', status: 'blocked', changeId, sliceId: groundingSliceId }
+    }
+    const planPath = `${activeIdentity.activeRoot}/grounding-slice-plan.json`
+    const planText = `${JSON.stringify(plan, null, 2)}\n`
+    await agent(
+      `Write the following exact UTF-8 content to ${planPath}. Do not modify any other file and do not normalize or summarize the content.
+
+${planText}`,
+      { label: `write-grounding-plan-${groundingSliceId}`, phase: 'Slice' },
+    )
+    const planReadback = await agent(
+      `Read ${planPath} exactly and return its complete text without normalization.`,
+      { label: `read-grounding-plan-${groundingSliceId}`, phase: 'Slice', schema: {
+        type: 'object', properties: { text: { type: 'string' } }, required: ['text'],
+      } },
+    )
+    if (planReadback?.text !== planText) {
+      return { error: 'grounding-slice-plan-readback-mismatch', status: 'blocked', changeId, sliceId: groundingSliceId }
+    }
+    const startedGrounding = await runGroundingTransaction('slice-start', activeIdentity.activeRoot, 'Slice', groundingSliceId)
+    if (!startedGrounding.ok) {
+      return {
+        error: 'grounding-slice-start-failed', status: 'blocked', changeId, sliceId: groundingSliceId,
+        groundingErrors: startedGrounding.errors, groundingReport: startedGrounding.report,
+        observationBoundary: startedGrounding.observationBoundary,
+      }
+    }
+  }
 
   // Step 2: RED — run proof BEFORE any code change to confirm it fails
   const redCheck = await agent(
@@ -1463,6 +1704,7 @@ for (let i = 0; i < pendingSlices.length && !stopRequested; i++) {
      EXPECTED GREEN: ${proofDef.expectedGreen || 'Proof passes after implementation.'}
      RED CHECK OUTPUT: ${redCheck.actualOutput || 'not available'}
      STOP CONDITIONS: ${(context.stopConditions || []).join('; ')}
+     ${context.groundingRequired ? `GROUNDING TRANSACTION: ${groundingSliceId} is machine-bound. Read grounding-slice-plan.json and edit only its mode=edit paths. Before resuming after any interruption, run steadyspec grounding check --change ${activeIdentity.activeRoot} --phase apply --json and stop on non-zero.` : ''}
      ${context.designPath ? `DESIGN CONSTRAINTS: Read design.md at the change directory. Do NOT violate architecture decisions, key constraints, or trade-offs recorded there. A violation of design.md is a drift event.` : ''}
 
      RULES:
@@ -1479,6 +1721,9 @@ for (let i = 0; i < pendingSlices.length && !stopRequested; i++) {
         proposal-gap, implementation-discovery, proof-split, or user-override.
         If re-slicing changes scope, proof strategy, or user-visible outcome,
         set reSliceRiskLevel="high" and reSliceOwner="user".
+     8. A complete-looking evidence packet is not permission to add a parallel
+        owner/path or an unplanned compatibility delta. Report those as drift;
+        do not rationalize them after implementation.
 
      After implementing, run the proof command. If GREEN: report pass.
      If still RED: iterate within this slice (do not move to next slice).
@@ -1604,6 +1849,85 @@ for (let i = 0; i < pendingSlices.length && !stopRequested; i++) {
     reSliceNeeded: impl.reSliceNeeded || false,
     driftDetected: impl.driftDetected || false,
   })
+
+  if (context.groundingRequired) {
+    if (impl.proofResult !== 'pass' || impl.driftDetected || impl.reSliceNeeded) {
+      stopRequested = true
+      log(`Grounding transaction remains active for ${groundingSliceId}; non-passing or re-sliced work cannot advance to another consequential slice.`)
+    } else {
+      const deltaCheck = await runGroundingTransaction('check', activeIdentity.activeRoot, 'Slice')
+      if (!deltaCheck.ok) {
+        const transition = await runGroundingTransaction('slice-reconcile', activeIdentity.activeRoot, 'Slice', groundingSliceId)
+        return {
+          error: 'grounding-post-implementation-check-failed', status: 're-ground-required', changeId, sliceId: groundingSliceId,
+          groundingErrors: deltaCheck.errors, groundingReport: deltaCheck.report,
+          transitionReport: transition.report || null,
+          observationBoundary: deltaCheck.observationBoundary,
+          recommendedNext: 'Stop. Re-ground the unplanned or tampered structure; a complete packet cannot authorize the next edit.',
+        }
+      }
+      const classification = await agent(
+        `Classify every actual changed path for the active grounding slice. Do not write files.
+
+         Active change: ${activeIdentity.activeRoot}
+         Slice: ${groundingSliceId}
+         Actual deltas from the machine checkpoint: ${JSON.stringify(deltaCheck.report?.deltas || [])}
+
+         Read grounding-slice-plan.json, grounding-lock.json, the actual diff,
+         and the proof output. Return exactly one row per actual delta path.
+         Planned basis must cite only IDs allowed for that path. Owner/dependency
+         delta is "none" or planned:<basis>:<before/after>. Compatibility delta
+         is "none" or planned:<comma-separated-cases>:<proof>. Parallel check is
+         pass:<proof> or not-applicable:<reason>. If any actual novelty, owner,
+         dependency, compatibility effect, or parallel truth/path is unplanned,
+         report it explicitly and set result="re-ground-required". Do not turn
+         concern into reconciled because the proof is green. Do not use a pipe
+         character inside any field.`,
+        { label: `grounding-reconcile-classify-${groundingSliceId}`, phase: 'Slice', schema: GROUNDING_RECONCILIATION_ROWS_SCHEMA },
+      )
+      if (!classification || classification.rows.some(row => row.slice !== groundingSliceId)) {
+        return { error: 'grounding-reconciliation-classification-invalid', status: 'blocked', changeId, sliceId: groundingSliceId }
+      }
+      const reconciliationRows = classification.rows.map(row => ({
+        Slice: row.slice,
+        'Changed surface': row.changedSurface,
+        'Planned basis': row.plannedBasis,
+        'Owner/dependency delta': row.ownerDependencyDelta,
+        'Compatibility delta': row.compatibilityDelta,
+        'Parallel truth/path check': row.parallelTruthPathCheck,
+        Result: row.result,
+      }))
+      currentEvidenceText = upsertGroundingReconciliation(currentEvidenceText, reconciliationRows, groundingSliceId)
+      await agent(
+        `Write the following exact UTF-8 content to ${context.evidencePath}. Preserve it byte-for-byte and modify no other file.\n\n${currentEvidenceText}`,
+        { label: `write-grounding-reconciliation-${groundingSliceId}`, phase: 'Slice' },
+      )
+      const reconciliationReadback = await agent(
+        `Read ${context.evidencePath} exactly and return its complete text without normalization.`,
+        { label: `read-grounding-reconciliation-${groundingSliceId}`, phase: 'Slice', schema: {
+          type: 'object', properties: { text: { type: 'string' } }, required: ['text'],
+        } },
+      )
+      if (reconciliationReadback?.text !== currentEvidenceText) {
+        return { error: 'grounding-reconciliation-readback-mismatch', status: 'blocked', changeId, sliceId: groundingSliceId }
+      }
+      const reconciledGrounding = await runGroundingTransaction('slice-reconcile', activeIdentity.activeRoot, 'Slice', groundingSliceId)
+      if (!reconciledGrounding.ok) {
+        return {
+          error: 'grounding-slice-reconcile-failed', status: reconciledGrounding.report?.state?.status || 'blocked', changeId, sliceId: groundingSliceId,
+          groundingErrors: reconciledGrounding.errors, groundingReport: reconciledGrounding.report,
+          observationBoundary: reconciledGrounding.observationBoundary,
+          recommendedNext: reconciledGrounding.report?.state?.status === 're-ground-required'
+            ? 'Stop and prepare a legitimately amended grounding/proposal binding.'
+            : 'Correct incomplete reconciliation evidence inside the active slice, then retry exact slice-reconcile.',
+        }
+      }
+      priorEvidenceView = normalizeEvidenceDocument({
+        path: context.evidencePath, status: 'present', content: currentEvidenceText,
+        complete: true, truncated: false, readError: '',
+      })
+    }
+  }
 
   log(`Slice ${slice.index} result: ${impl.proofResult}${impl.driftDetected ? ' (drift)' : ''}`)
 }
@@ -1816,6 +2140,7 @@ const evidenceMd = hasNewEvidence ? {
 } : null
 // Persist evidence.md to the change directory
 let docsCheck = null
+let groundingEvidenceCheck = null
 if (evidenceMd?.changed) {
   const evidencePath = evidenceIdentity.expectedPath
   const evidencePathCheck = await agent(
@@ -1879,6 +2204,18 @@ ${evidenceMd.evidenceMd}`,
       domainState: resumedIntentTransaction ? 'proposal-insertion-committed-evidence-not-complete' : 'evidence-not-complete',
       evidencePath,
       recommendedNext: 'The evidence write did not round-trip exactly; inspect the file before any further apply run.',
+    }
+  }
+  if (context.groundingRequired) {
+    groundingEvidenceCheck = await runGroundingTransaction('check', activeIdentity.activeRoot, 'Evidence')
+    if (!groundingEvidenceCheck.ok) {
+      return {
+        error: 'grounding-final-evidence-check-failed', status: 'blocked', changeId,
+        groundingErrors: groundingEvidenceCheck.errors,
+        groundingReport: groundingEvidenceCheck.report,
+        observationBoundary: groundingEvidenceCheck.observationBoundary,
+        recommendedNext: 'Restore the machine-matching Grounding Reconciliation evidence before docs check or another slice.',
+      }
     }
   }
   log(`evidence.md written to ${evidencePath}`)
@@ -1972,6 +2309,10 @@ return {
     gaps: mergedEvidencePolicy.gaps,
   },
   docsCheck,
+  groundingEvidenceCheck: groundingEvidenceCheck ? {
+    ok: groundingEvidenceCheck.ok,
+    observationBoundary: groundingEvidenceCheck.observationBoundary,
+  } : null,
   remainingSlices: Math.max(0, remainingCount),
   recommendedNext,
 }

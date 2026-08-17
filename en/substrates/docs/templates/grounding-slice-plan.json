@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "contractVersion": 1,
+  "recordType": "grounding-slice-plan",
+  "changeId": "<active-change-id>",
+  "sliceId": "<slice-id>",
+  "behavior": "<behavior this slice must prove>",
+  "proofSignal": "<exact command or observation>",
+  "coverageLimit": "<what the proof and reconciliation cannot establish>",
+  "allowedPaths": [
+    {
+      "path": "<repository-relative-path>",
+      "mode": "edit",
+      "basisIds": ["<repository-evidence-id>"]
+    }
+  ],
+  "expectedSemanticDeltas": {
+    "ownerDependency": {
+      "status": "none",
+      "basisIds": ["<repository-evidence-id>"],
+      "summary": "<expected owner and dependency treatment>"
+    }
+  }
+}

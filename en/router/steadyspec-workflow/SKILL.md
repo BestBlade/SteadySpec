@@ -18,6 +18,9 @@ Use when the user wants an end-to-end SDD flow or is unsure which SDD skill to u
    - intent record, including a delegation boundary for consequential work:
      Authorized Outcome, Hard Constraints, Challengeable Assumptions, Proposed
      Means, Delegated Decisions, Challenge Resolution, and Delegation Status
+   - for Level 2-3 full-governed work, `grounding.md`, a fresh grounding lock,
+     and proposal Grounding Readiness with `Grounding Status: grounded`, a
+     matching fingerprint, and zero unresolved grounding findings
    - evidence record
    - review record
    - doc-sync record
@@ -34,8 +37,13 @@ Use when the user wants an end-to-end SDD flow or is unsure which SDD skill to u
    --json` observation before routing it to apply. A missing/failed observation
    routes back to propose; it is structural lineage evidence, not semantic
    acceptance.
+   For full-governed work, that readback must consume a passing grounding-check.
+   A missing, stale, unbound, or unresolved Grounding Contract routes back to
+   propose. Level 0-1 work does not acquire the full packet merely to satisfy
+   this router.
 4. Route by decision tree:
-   - if no valid intent record: historical uncertainty -> `steadyspec-context-archaeology`; unclear plan -> `steadyspec-explore`; forked direction -> `steadyspec-debate`; otherwise -> `steadyspec-propose`
+   - if no valid intent record: unclear plan -> `steadyspec-explore`; forked direction -> `steadyspec-debate`; otherwise -> `steadyspec-propose`, whose full-governed path always performs current-system grounding and conditionally performs history archaeology
+   - elif Level 2-3 grounding readiness is missing, stale, or unresolved -> `steadyspec-propose`
    - elif no valid evidence record -> `steadyspec-apply`
    - elif no valid review record -> `steadyspec-review-against-intent`
    - elif no valid doc-sync record and durable docs may be stale -> `steadyspec-doc-sync`
@@ -50,7 +58,8 @@ Use when the user wants an end-to-end SDD flow or is unsure which SDD skill to u
    with zero proposal artifact writes; the router must not substitute a
    post-write `delegation-check` for this pre-write gate.
    Do not start implementation before intent, a ready delegation boundary, and
-   evidence expectations exist. The Agent may challenge every layer, but a
+   evidence expectations exist. Level 2-3 work additionally requires grounded
+   current-system readiness; Level 0-1 retains its light path. The Agent may challenge every layer, but a
    change to Authorized Outcome or Hard Constraints requires an explicit human
    decision or unambiguous prior delegation.
    Do not archive before review and doc sync are complete or explicitly not applicable.
@@ -64,3 +73,4 @@ Report selected level, substrate, artifacts found/missing, next skill, human dec
 - Fails when ambiguous state is routed by default instead of pausing.
 - Fails when the router starts doing phase work instead of handing off.
 - Fails when it routes to a propose surface that lacks the code-owned pre-write path gate.
+- Fails when `Delegation Status: ready` is treated as full-governed apply readiness without a fresh matching Grounding Status.

@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.8.0 (development candidate; mechanism implemented, effectiveness unproven)
+
+dev0.8 introduces Grounding Before Commitment as a candidate addition to the
+full-governed path. It keeps the five public verbs and the Level 0-1 light path.
+For Level 2-3 existing-system work, compact Grounding Contract v3 now blocks
+implementation until the Agent has source-bound a candidate responsibility and
+its strongest competitor, recorded consequential Consumer and Provider claims,
+and reduced unresolved repository facts to zero. Repository-discoverable facts
+remain Agent work; human escalation is limited to product, domain, risk, or
+authority choices that source cannot decide.
+
+Grounding v3 has five required sections and does not require a fixed
+compatibility matrix, structural-novelty ledger, prose-length score, or English
+keyword score. New prepares require v3. Stored v2 locks remain readable only
+for already-active apply transactions; the old v2 lexical parser was removed.
+Apply-time checkpoint/reconciliation and verify-time Grounding Match remain
+structural, source, path, hash, and declared-state gates, not semantic proof.
+
+Product Contract v2 is preserved exactly under
+`docs/product-contract-history/v2/`; the v2-to-v3 migration records the
+compatibility and evidence boundary. This section is a development placeholder.
+The reported problem is not considered addressed unless two known pre-code
+replays and one pre-registered blind existing-system pilot meet their outcome
+rubrics. Deterministic conformance alone does not establish semantic
+correctness, causal improvement, independent validation, or general
+effectiveness.
+
+The source-only real-work candidate is identified as `0.8.0-dev.1`. This
+prerelease identity allows an exact local tarball and Git commit to be used in
+field work; it is not a stable `0.8.0` release, tag, npm publication, passing
+replay, blind pilot, or effectiveness claim.
+
+The only contract-v2/evaluator-v3 array replay safely stopped before code but
+failed 5 of 14 frozen rules. No rule was waived, no replacement attempt was
+run, and compact v3 does not regrade that result. C3, controller replay, blind
+pilot, stable version, and release remain open. To avoid turning this failed evidence lane into shipped product weight,
+the development tests, incident transcripts, replay scorers/raw runs, composite
+package validator, and other internal fixture executables were removed rather
+than relocated. `npm test` is now only a direct CLI smoke; bounded failed-run
+summaries remain under `release-evidence/v0.8.0/`.
+
+The GitHub Actions workflow no longer calls the deleted acceptance suites. Its
+Windows/Linux Node 18/22/24 matrix now performs only retained-runtime syntax,
+direct CLI/assurance behavior, package allowlist, fresh-install, and clean-tree
+smokes. This preserves an observable distribution boundary without recreating
+the removed composite harness in CI.
+
 ## 0.7.0 (experimental assurance protocol candidate)
 
 v0.7 adds an optional assurance protocol candidate beneath SteadySpec's

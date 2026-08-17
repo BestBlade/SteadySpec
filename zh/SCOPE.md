@@ -47,12 +47,13 @@ always-ready 实现。它不覆盖真实漂移/人工负担/恢复成本的因�
 SteadySpec 产品更小。普通用户也可以不用协议，只采用五动词生命周期。
 这种接口分离不代表协议是继任产品。
 
-## v0.7 源码分发边界
+## v0.8 开发候选分发边界
 
-v0.7.0 只通过官方 Git 仓库分发，`package.json` 会阻止误发布到 npm。
-用户从可信 tag 或 commit 构建本地 tarball 后安装。本地 validator 和 CI
-只是有边界的证据，不代表 registry 发布、第三方采用、语义真理或人的
-发布授权。
+`0.8.0-dev.1` 只作为源码构建的真实工作候选分发，`package.json` 会阻止
+误发布到 npm。用户从可信 commit 构建本地 tarball 后安装。本地验证、CI
+和普通 dogfood 只是有边界的证据，不代表回放/盲测已通过、registry 发布、
+第三方采用、语义真理或人的发布授权。历史 v0.7 证据仍保留在
+`release-evidence/v0.7.0/`。
 
 ## v0.6 closure 产品边界
 

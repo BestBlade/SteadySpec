@@ -1,13 +1,14 @@
 # SteadySpec Product Purpose and Continuity Contract
 
-Contract version: 2. Descriptor schema version: 1. Status: normative product
+Contract version: 3. Descriptor schema version: 1. Status: normative product
 purpose, current reference architecture, and evolution boundary for the
 SteadySpec 0.x line.
 
-This contract supersedes the pre-release v1 contract preserved under
-[`docs/product-contract-history/v1/`](docs/product-contract-history/v1/). v1
-correctly prevented a silent demotion of the five-flow lifecycle, but placed the
-current architecture too close to the product's ultimate purpose.
+This contract supersedes Product Contract v2, preserved exactly under
+[`docs/product-contract-history/v2/`](docs/product-contract-history/v2/).
+v2 established the purpose/delegation hierarchy and preserved v1 history, but
+did not require proposed technical means to be grounded in the current system
+before consequential implementation.
 
 ## Operating premise: accountability remains external
 
@@ -139,6 +140,27 @@ parts of the reference method. Removing or replacing one does not necessarily
 change the stable core, but its covered failure mode and migration must not
 silently disappear.
 
+### Grounding before commitment
+
+For the full governed software path (Levels 2-3), a ready delegation boundary
+is necessary but not sufficient to begin consequential implementation. Before
+apply, the Agent must source-bind a candidate responsibility and its strongest
+competitor, consequential consumer/provider relations, and any compatibility
+or existing-seam fact that can change the plan. It must reach zero unresolved
+repository facts and must not transfer that investigation to the human. Human
+escalation is limited to product, domain, risk, or authority decisions that
+source cannot decide. Apply checkpoints the fresh packet and reconciles changed
+surfaces before later slices; verify assesses Grounding Match separately from
+Intent Match.
+
+Grounding is a readiness relation inside `propose`, `apply`, and `verify`, not a
+sixth public verb. Level 0-1 work keeps its light task-and-proof path. A
+deterministic checker can establish structure, source resolution, digest
+freshness, binding, status, and declared reconciliation; it cannot establish
+that the Agent interpreted the repository correctly or chose the best design.
+The compatibility and migration boundary is recorded in
+[`docs/product-contract-history/v2/migration-to-v3.md`](docs/product-contract-history/v2/migration-to-v3.md).
+
 The v0.6 closure engine and experimental v0.7 assurance protocol are optional,
 risk-triggered claim-integrity support beneath `verify`, handoff, truthful
 finalization, and archive readiness. Protocol conformance is narrower than
@@ -158,6 +180,11 @@ repository state, and task sufficiently constant and measure outcomes such as
 silent purpose loss, unsupported completion claims, blind output quality,
 human intervention time, recovery success/cost, and total task cost. Passing
 repository validators does not answer that question.
+
+Likewise, a complete Grounding Contract or a green source-lock checker does not
+show that premature convergence was prevented. Candidate claims require
+separate pre-code replay and blind-pilot outcome evidence, retain each proof's
+coverage limit, and must not be upgraded into causal or general effectiveness.
 
 ## Evolution and authority boundary
 
@@ -183,6 +210,7 @@ liability.
 SteadySpec does not promise unbiased output, the global optimum, semantic
 correctness, safety, independent review, informed consent, legal sufficiency,
 external adoption, or freedom from human or Agent error. It does not prove that
-its current mechanisms are the best possible architecture. Its claim is
-narrower: these are explicit principles and current means for governing
-delegation, with bounded evidence and visible responsibility decisions.
+its current mechanisms are the best possible architecture or that a first
+implementation will be correct. Its claim is narrower: these are explicit
+principles and current means for governing delegation, with bounded evidence
+and visible responsibility decisions.

@@ -33,6 +33,10 @@ apply-flow's per-slice loop is a generalization of TDD; TDD is the special case 
 4. Any trust checkpoint or handoff snapshot already recorded for this change.
 5. The drift signals already known for this change (any earlier pause + decision recorded in evidence.md).
 6. Any v0.4 capability-lane artifacts: `direction-map.md`, `findings.md` selection section, `evidence-contract.md`, or `## Mainline Decision` section.
+7. For Level 2-3 work, the bound `grounding.md`, `grounding-lock.json`, current
+   `grounding-state.json` when resuming, and prior `## Grounding Reconciliation`
+   rows. Treat the checkpoint as an inventory, never permission to overwrite
+   dirty work.
 
 Before the first slice, require Delegation Status `ready`. Compare the proposed
 slice to Authorized Outcome, Hard Constraints, Proposed Means, and Delegated
@@ -50,21 +54,42 @@ implementation. A non-zero result blocks apply. This command directly reads the
 active proposal and authority-reference targets; it is structural lineage
 evidence, not semantic proof or human acceptance.
 
+For Level 2-3 work, explicitly run
+`steadyspec grounding prepare --change <repo-relative-change-path> --phase apply --json`
+immediately before the first consequential slice. A non-zero result blocks.
+This binds fresh proposal/grounding/lock bytes and inventories the current
+dirty baseline without modifying it. On safe resume with the same valid
+binding it is idempotent; it must not erase an active slice or launder pending
+workspace deltas.
+
 ## Per-slice loop
 
 For each unfinished slice (in order):
 
 1. **Slice setup, ask user.** State: what behavior this slice must prove, what the proof signal will be (test / command / fixture / manual check), the coverage limit (what the proof does NOT prove), which ledger decision(s) this proof supports, and which evidence-contract claim it supports if the capability lane exists. Ask "auto / step-through / skip-this-slice". Per CON-9 half-auto.
-2. **Define the proof signal in writing before any code change.** The situation calls for `steadyspec-apply` primitive — surface this and let the agent reach for it based on its description; the primitive carries the per-slice mechanics.
+2. **Define and bind the slice before any code change.** Write the proof signal,
+   coverage limit, allowed edit/observe paths with grounding basis IDs, expected
+   owner/dependency treatment, and only applicable novelty or compatibility
+   deltas to the fixed `grounding-slice-plan.json` carrier. Run
+   `steadyspec grounding slice-start --change <repo-relative-change-path> --slice <slice-id> --json`.
+   Non-zero blocks the edit. The situation also calls for the
+   `steadyspec-apply` primitive; its proof discipline remains mandatory.
 3. **Run the proof signal.** RED state. Do not refactor here.
-4. **Implement the smallest code change that can move the proof signal to GREEN.** Keep slice review-sized.
+4. **Implement the smallest code change that can move the proof signal to GREEN.** Keep slice review-sized and inside the bound paths. During a resume, run `steadyspec grounding check --change <repo-relative-change-path> --phase apply --json`; planned post-checkpoint deltas remain candidates, while an outside path or tamper fails closed.
 5. **Re-run the proof signal.**
    - PASS because implementation is complete: continue to step 6.
    - FAIL because implementation is incomplete: iterate within this slice. Do not jump to the next slice.
    - FAIL because intent / boundary / validation was wrong: drift detected — go to "Drift handling".
 6. **Update responsibility records.** If implementation confirmed, superseded, or changed a decision, update the ledger entry status and basis. If the slice creates a new meaningful decision, add a ledger entry before moving on.
-7. **Record evidence.** Write to `<substrate>/changes/<change-id>/evidence.md` (or substrate's equivalent): proof command, result, output summary, coverage limit, linked decision ids, any linked evidence-contract claim, whether the slice touched the claimed main path, any fallback or accepted debt.
-8. **Run docs structural check when applicable.** If the substrate is docs mode and `steadyspec check` is available, run `steadyspec check <change-id-or-path> --phase apply --substrate docs` after updating evidence. If it fails, keep the slice from being reported as cleanly complete until the structural error is fixed or explicitly recorded as blocked.
+7. **Record proof and grounding reconciliation.** Write the ordinary proof fields
+   plus one `## Grounding Reconciliation` row for every actual changed/new path:
+   planned basis, owner/dependency delta, compatibility delta, parallel
+   truth/path result, and `reconciled` or `re-ground-required`. Then run
+   `steadyspec grounding slice-reconcile --change <repo-relative-change-path> --slice <slice-id> --json`.
+   Missing rows may be corrected inside the active slice. An unplanned surface,
+   novelty, owner/dependency/compatibility delta, or parallel-path concern moves
+   the state to `re-ground-required`; do not begin another consequential edit.
+8. **Run docs structural check when applicable.** If the substrate is docs mode and `steadyspec check` is available, run `steadyspec check <change-id-or-path> --phase apply --substrate docs` only after grounding reconciliation succeeds. If it fails, keep the slice from being reported as cleanly complete until the structural error is fixed or explicitly recorded as blocked.
 9. **Refresh attention report when needed.** If a decision becomes high-risk, user-owned, or shared, move it to must-read / needs-glance in the report.
 10. **Mark this slice complete only when evidence matches the required level for the change's chosen governance.** Fallback is residual risk, not full proof.
 
@@ -125,3 +150,7 @@ The verb's report contains:
 - **FM-better-solution-usurps-purpose:** technical superiority does not grant
   authority. Do not replace Authorized Outcome or Hard Constraints while
   describing the result as an implementation improvement.
+- **FM-complete-packet-launders-structure:** a complete-looking evidence
+  packet cannot reconcile an unplanned path, owner, dependency,
+  compatibility effect, novelty, or parallel truth source. Enter
+  `re-ground-required` and block the next consequential edit.

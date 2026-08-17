@@ -1,11 +1,12 @@
 # SteadySpec 产品目的与连续性合同
 
-合同版本：2。描述符 schema 版本：1。状态：SteadySpec 0.x 系列的规范性
+合同版本：3。描述符 schema 版本：1。状态：SteadySpec 0.x 系列的规范性
 产品目的、当前参考架构与演进边界。
 
-本合同取代保存在 [`docs/product-contract-history/v1/`](../docs/product-contract-history/v1/)
-中的预发布 v1 合同。v1 正确阻止了五动词生命周期被静默降格，但把当前架构
-放得过于接近产品的最终目的。
+本合同取代完整保存在
+[`docs/product-contract-history/v2/`](../docs/product-contract-history/v2/) 中的产品
+合同 v2。v2 建立了产品目的/委托层级并保留 v1 历史，但没有要求技术手段在进入
+重要实现前先以当前系统为依据。
 
 ## 运行前提：责任来自外部关系
 
@@ -115,6 +116,22 @@ closure、protocol、checker 和 runtime adapter 支持参考方法的不同部�
 移除或替换其中一个不一定改变稳定核心，但它所覆盖的失败模式和迁移不能
 静默消失。
 
+### 承诺前的仓库落地
+
+在完整治理的软件路径（Level 2-3）中，委托边界处于 ready 是开始重要实现的
+必要条件，但不再是充分条件。进入 apply 前，Agent 必须把候选责任归属及其最强
+竞争者、重要的 Consumer/Provider 关系，以及足以改变方案的兼容或既有接缝事实，
+绑定到仓库来源；必须把尚未解决的仓库事实降为零，也不得把这项调查转交给人。
+只有源码不能决定的产品、领域、风险或权限选择，才允许升级给人。Apply 必须为
+新鲜材料建立 checkpoint，并在后续 slice 前对实际改动表面进行 reconciliation；
+verify 必须把 Grounding Match 与 Intent Match 分开判断。
+
+Grounding 是 `propose`、`apply`、`verify` 内部的就绪关系，不是第六个公开动词。
+Level 0-1 保留轻量 task-and-proof 路径。确定性 checker 可以证明结构、来源可解析、
+摘要新鲜度、绑定、状态和已声明 reconciliation；它不能证明 Agent 正确理解了
+仓库或选择了最佳设计。兼容与迁移边界记录在
+[`docs/product-contract-history/v2/migration-to-v3.md`](../docs/product-contract-history/v2/migration-to-v3.md)。
+
 v0.6 closure engine 和实验性 v0.7 assurance protocol，是 `verify`、交接、
 真实收口与归档就绪下面按风险启用的可选声明完整性支持。Protocol
 conformance 比 SteadySpec 产品或方法 conformance 更窄，也不是方法或五动词
@@ -129,6 +146,10 @@ SteadySpec 尚未证明相对强 Agent 基线存在因果改善。当前实现�
 全产品对照实验必须尽量固定 Agent、模型版本、工具、权限、仓库快照和任务，
 并测量静默目的丢失、无支持的完成声明、盲评产出质量、人的主动介入时间、
 恢复成功率/成本及总任务成本。仓库 validator 通过不能回答这个问题。
+
+同样，完整的 Grounding Contract 或绿色的 source-lock checker 也不能说明过早
+收敛已经被阻止。候选声明必须另有 pre-code replay 与盲测的结果证据，保留每项
+证明的覆盖边界，并且不得升级为因果或普遍有效性声明。
 
 ## 演进与授权边界
 
@@ -150,5 +171,5 @@ Agent、reviewer、benchmark、debate 和多 Agent 共识可以提出这种修�
 
 SteadySpec 不承诺无偏输出、全局最优、语义正确、安全、独立审查、充分知情、
 法律充分、外部采用，或没有人/Agent 错误；也不证明当前机制是最佳架构。
-它的声明更窄：这些是治理委托的显式原则和当前手段，证据有边界，责任决策
-保持可见。
+它也不承诺第一次实现一定正确。它的声明更窄：这些是治理委托的显式原则和
+当前手段，证据有边界，责任决策保持可见。

@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const { checkGroundingArtifacts } = require("./grounding");
 
 const PHASES = new Set(["proposal", "apply", "verify", "archive"]);
 const RESULT_VALUES = new Set(["pass", "fail", "drift", "fallback", "blocked"]);
@@ -9,6 +10,7 @@ const DELEGATION_STATUS_VALUES = new Set(["ready", "needs-human"]);
 const DELEGATION_REVIEW_VALUES = new Set(["pass", "misclassified", "blocked"]);
 const TRUST_FIELD_VALUES = {
   "Intent Match": new Set(["pass", "gap", "blocked"]),
+  "Grounding Match": new Set(["pass", "gap", "blocked"]),
   "Delegation Review": DELEGATION_REVIEW_VALUES,
   "Evidence Credibility": new Set(["pass", "gap", "blocked"]),
   "Risk Routing Review": new Set(["pass", "misclassified", "blocked"]),
@@ -50,6 +52,7 @@ const REQUIRED_EVIDENCE_FIELDS = [
 const REQUIRED_ARCHIVE_ANCHORS = [
   "## Final Decisions",
   "## Intent Match",
+  "## Grounding Match",
   "## Evidence Summary",
   "## Accepted Debt And Fallback",
   "## Drift And Re-Slice Events",
@@ -77,7 +80,31 @@ function addWarning(results, code, file, message) {
 }
 
 function hasSchemaVersion(text) {
-  return /^schemaVersion:\s*1\s*$/m.test(text);
+  return /^schemaVersion:\s*[12]\s*$/m.test(text);
+}
+
+function proposalUsesGroundingV3(proposal) {
+  return /^schemaVersion:\s*2\s*$/m.test(proposal) || hasAnchor(proposal, "## Grounding Readiness");
+}
+
+function projectRootForChange(changeDir) {
+  let current = fs.realpathSync(path.resolve(changeDir));
+  while (true) {
+    if (fs.existsSync(path.join(current, ".git"))) return current;
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  const portable = fs.realpathSync(path.resolve(changeDir)).replace(/\\/g, "/");
+  for (const marker of ["/docs/changes/", "/openspec/changes/", "/.meta/changes/"]) {
+    const index = portable.lastIndexOf(marker);
+    if (index > 0) return portable.slice(0, index);
+  }
+  return path.dirname(fs.realpathSync(path.resolve(changeDir)));
+}
+
+function appendGroundingResults(target, report) {
+  for (const item of report.results || []) target.push(item);
 }
 
 function hasAnchor(text, anchor) {
@@ -351,7 +378,7 @@ function validateDelegationSection(proposal, changeDir, results, requireDelegati
   return { delegationStatus, challengeRows };
 }
 
-function validateProposal(changeDir, results, requireDelegationReady = false) {
+function validateProposal(changeDir, results, requireDelegationReady = false, groundingPhase = "proposal") {
   const proposalPath = path.join(changeDir, "proposal.md");
   const proposal = readIfExists(proposalPath);
   if (proposal === null) {
@@ -359,7 +386,10 @@ function validateProposal(changeDir, results, requireDelegationReady = false) {
     return;
   }
   checkSchema(proposal, "proposal.md", results);
-  for (const anchor of REQUIRED_PROPOSAL_ANCHORS) {
+  const requiredAnchors = proposalUsesGroundingV3(proposal)
+    ? [...REQUIRED_PROPOSAL_ANCHORS, "## Grounding Readiness"]
+    : REQUIRED_PROPOSAL_ANCHORS;
+  for (const anchor of requiredAnchors) {
     if (!hasAnchor(proposal, anchor)) {
       addError(results, "DOCS_PROPOSAL_MISSING_ANCHOR", "proposal.md", `Missing required anchor: ${anchor}`);
       continue;
@@ -368,11 +398,18 @@ function validateProposal(changeDir, results, requireDelegationReady = false) {
       addError(results, "DOCS_PROPOSAL_EMPTY_SECTION", "proposal.md", `Required section is empty: ${anchor}`);
     }
   }
-  validateDelegationSection(proposal, changeDir, results, requireDelegationReady);
+  const delegation = validateDelegationSection(proposal, changeDir, results, requireDelegationReady);
+  if (proposalUsesGroundingV3(proposal)) {
+    appendGroundingResults(results, checkGroundingArtifacts(changeDir, {
+      projectRoot: projectRootForChange(changeDir),
+      phase: groundingPhase,
+      requireReady: requireDelegationReady || delegation.delegationStatus === "ready",
+    }));
+  }
 }
 
 function validateApply(changeDir, results) {
-  validateProposal(changeDir, results, true);
+  validateProposal(changeDir, results, true, "apply");
   const tasks = readIfExists(path.join(changeDir, "tasks.md"));
   if (tasks !== null) checkSchema(tasks, "tasks.md", results);
   if (checkedTaskCount(tasks) === 0) return;
@@ -461,6 +498,14 @@ function validateVerify(changeDir, results) {
   const trustSection = sectionText(trust, "## Trust Checkpoint");
   if (anchorCount(trust, "## Trust Checkpoint") !== 1 || !trustSection) addError(results, "DOCS_TRUST_MISSING_SECTION", "trust-checkpoint.md", "Trust checkpoint must contain exactly one non-empty ## Trust Checkpoint section.");
   validateTrustCheckpointSection(changeDir, trustSection, results, "DOCS_TRUST", false);
+  const proposal = readIfExists(path.join(changeDir, "proposal.md"));
+  if (proposal !== null && proposalUsesGroundingV3(proposal)) {
+    appendGroundingResults(results, checkGroundingArtifacts(changeDir, {
+      projectRoot: projectRootForChange(changeDir),
+      phase: "verify",
+      requireReady: true,
+    }));
+  }
 }
 
 function checkDelegationArtifacts(changeDir, options = {}) {
@@ -472,6 +517,7 @@ function checkDelegationArtifacts(changeDir, options = {}) {
   const trustPath = path.join(changeDir, "trust-checkpoint.md");
   const proposal = readIfExists(proposalPath);
   const authorityArtifacts = [];
+  let grounding = null;
   if (proposal === null) {
     addError(results, "DELEGATION_PROPOSAL_MISSING", "proposal.md", "The active change must contain proposal.md.");
   } else {
@@ -481,7 +527,15 @@ function checkDelegationArtifacts(changeDir, options = {}) {
         addError(results, "DELEGATION_PROPOSAL_SECTION_MISSING", "proposal.md", `Required delegation section must appear exactly once and be non-empty: ${anchor}; observed ${count}`);
       }
     }
-    validateDelegationSection(proposal, changeDir, results, requireReady);
+    const delegationValidation = validateDelegationSection(proposal, changeDir, results, requireReady);
+    if (proposalUsesGroundingV3(proposal)) {
+      grounding = checkGroundingArtifacts(changeDir, {
+        projectRoot: options.projectRoot || projectRootForChange(changeDir),
+        phase: options.groundingPhase || (requireTrust || options.phase === "apply" ? "apply" : "proposal"),
+        requireReady: requireReady || delegationValidation.delegationStatus === "ready",
+      });
+      appendGroundingResults(results, grounding);
+    }
     const seenAuthorityPaths = new Set();
     for (const row of challengeResolutionRows(proposal)) {
       const parsed = authorityRefParts(row.authorityRef);
@@ -519,6 +573,7 @@ function checkDelegationArtifacts(changeDir, options = {}) {
       trustGates = {
         change: fieldValues(trustSection, "Change").length === 1 ? fieldValue(trustSection, "Change") : "ambiguous",
         intentMatch: trustValidation.observed["Intent Match"],
+        groundingMatch: trustValidation.observed["Grounding Match"],
         delegationReview,
         evidenceCredibility: trustValidation.observed["Evidence Credibility"],
         riskRoutingReview: trustValidation.observed["Risk Routing Review"],
@@ -535,6 +590,8 @@ function checkDelegationArtifacts(changeDir, options = {}) {
     proposalSha256,
     trustSha256,
     authorityArtifacts,
+    groundingFingerprint: grounding?.groundingFingerprint || null,
+    groundingStatus: grounding?.groundingStatus || (proposal && !proposalUsesGroundingV3(proposal) ? "legacy-v2" : null),
     activeChangeId: path.basename(fs.realpathSync(path.resolve(changeDir))),
     requireReady,
     requireTrust,
@@ -555,6 +612,9 @@ function checkDelegationArtifacts(changeDir, options = {}) {
     recommendedNext,
     trustGates,
     authorityArtifacts,
+    groundingStatus: grounding?.groundingStatus || (proposal && !proposalUsesGroundingV3(proposal) ? "legacy-v2" : null),
+    groundingFingerprint: grounding?.groundingFingerprint || null,
+    groundingReadiness: grounding,
     artifactFingerprint,
     results,
     boundary: "model-independent artifact readback; structural lineage only, not actor authentication or semantic authority",
@@ -563,6 +623,7 @@ function checkDelegationArtifacts(changeDir, options = {}) {
 
 function validateArchive(changeDir, results) {
   validateVerify(changeDir, results);
+  const trust = readIfExists(path.join(changeDir, "trust-checkpoint.md"));
   const archive = readIfExists(path.join(changeDir, "archive.md"));
   if (archive === null) {
     addError(results, "DOCS_ARCHIVE_MISSING_FILE", "archive.md", "archive.md is required for archive.");
@@ -572,6 +633,32 @@ function validateArchive(changeDir, results) {
   for (const anchor of REQUIRED_ARCHIVE_ANCHORS) {
     if (!hasAnchor(archive, anchor)) {
       addError(results, "DOCS_ARCHIVE_MISSING_ANCHOR", "archive.md", `Missing required anchor: ${anchor}`);
+    }
+  }
+
+
+  const archiveGrounding = sectionText(archive, "## Grounding Match");
+  const trustCheckpoint = trust === null ? "" : sectionText(trust, "## Trust Checkpoint");
+  const trustGrounding = trust === null ? "" : sectionText(trust, "## Grounding Outcome");
+  const groundingFields = [
+    "Repository-fact question count",
+    "Repository-fact rescue count",
+    "Major structural reset count",
+    "Outcome evidence",
+    "Claim boundary",
+  ];
+  if (archiveGrounding) {
+    const archivedMatch = fieldValue(archiveGrounding, "Grounding Match");
+    const trustedMatch = fieldValue(trustCheckpoint, "Grounding Match");
+    if (!archivedMatch || archivedMatch !== trustedMatch) {
+      addError(results, "DOCS_ARCHIVE_GROUNDING_MATCH_MISMATCH", "archive.md", "Archive must preserve the exact verified Grounding Match.");
+    }
+    for (const field of groundingFields) {
+      const archived = fieldValues(archiveGrounding, field);
+      const trusted = fieldValues(trustGrounding, field);
+      if (archived.length !== 1 || trusted.length !== 1 || archived[0] !== trusted[0]) {
+        addError(results, "DOCS_ARCHIVE_GROUNDING_OUTCOME_MISMATCH", "archive.md", `Archive must preserve the exact verified ${field}.`);
+      }
     }
   }
 
@@ -767,6 +854,9 @@ function runDelegationCheckCommand(options) {
     requireReady: phase !== "proposal",
     requireTrust: phase === "verify" || phase === "archive",
     requireTrustArchive: phase === "archive",
+    groundingPhase: phase === "proposal" ? "proposal" : (phase === "verify" || phase === "archive" ? "verify" : "apply"),
+    phase,
+    projectRoot: options.project || process.cwd(),
   });
   report.phase = phase;
   report.changePath = path.relative(fs.realpathSync(path.resolve(options.project || process.cwd())), changeDir).replace(/\\/g, "/");

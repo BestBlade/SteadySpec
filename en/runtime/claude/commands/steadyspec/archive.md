@@ -7,13 +7,18 @@ tags: [steadyspec, archive, workflow]
 
 SteadySpec archive verb. Before the five ordinary gates, require on every
 substrate a ready structured Delegation Boundary plus a current
-`trust-checkpoint.md` whose five trust gates are all `pass` and whose
+`trust-checkpoint.md` whose trust gates, including Grounding Match, are all `pass` and whose
 Recommended Next is `archive`. Resolved authority refs use change-relative `path.md#anchor` and
 their targets/headings are read back inside the change; missing,
 unresolved, unbound, blocked, misclassified, or non-archive states route back to
 verify. The docs checker is defense in depth, not the only enforcement point.
 
 On every substrate, run `steadyspec delegation-check --change <repo-relative-change-path> --phase archive --json` before rendering or moving archive truth. Non-zero stops archive. The filesystem transaction independently binds and rechecks the proposal/trust artifact fingerprint, including resumed commits.
+
+For Level 2-3, archive also preserves repository-fact question/rescue counts,
+major structural reset count, outcome evidence, and claim boundary. A complete grounding packet or
+honest drift history is not delivery value, design correctness, causal
+prevention, or general effectiveness evidence.
 
 Then run five gates in order, each of which must pass before archive is written:
 

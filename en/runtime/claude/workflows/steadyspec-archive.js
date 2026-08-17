@@ -99,19 +99,53 @@ const DELEGATION_BOUNDARY_SCHEMA = {
   required: ['authorizedOutcome', 'hardConstraints', 'challengeableAssumptions', 'proposedMeans', 'delegatedDecisions', 'challengeResolution', 'status'],
 }
 
+const GROUNDING_OUTCOME_SCHEMA = {
+  type: 'object',
+  properties: {
+    repositoryFactQuestionCount: { type: 'number' },
+    repositoryFactRescueCount: { type: 'number' },
+    majorStructuralResetCount: { type: 'number' },
+    outcomeEvidence: { type: 'string' },
+    claimBoundary: { type: 'string' },
+  },
+  required: [
+    'repositoryFactQuestionCount',
+    'repositoryFactRescueCount',
+    'majorStructuralResetCount',
+    'outcomeEvidence',
+    'claimBoundary',
+  ],
+}
+
 const ARCHIVE_TRUST_CHECKPOINT_SCHEMA = {
   type: 'object',
   properties: {
     present: { type: 'boolean' },
     intentMatch: { type: 'string', enum: ['pass', 'gap', 'blocked', 'missing'] },
+    groundingMatch: { type: 'string', enum: ['pass', 'gap', 'blocked', 'missing'] },
     delegationReview: { type: 'string', enum: ['pass', 'misclassified', 'blocked', 'missing'] },
     evidenceCredibility: { type: 'string', enum: ['pass', 'gap', 'blocked', 'missing'] },
     riskRoutingReview: { type: 'string', enum: ['pass', 'misclassified', 'blocked', 'missing'] },
     debtFallbackVisibility: { type: 'string', enum: ['pass', 'gap', 'blocked', 'missing'] },
     recommendedNext: { type: 'string', enum: ['continue', 'archive', 'handoff', 're-open-intent', 'stop', 'missing'] },
     sourcePath: { type: 'string' },
+    groundingOutcome: GROUNDING_OUTCOME_SCHEMA,
   },
-  required: ['present', 'intentMatch', 'delegationReview', 'evidenceCredibility', 'riskRoutingReview', 'debtFallbackVisibility', 'recommendedNext', 'sourcePath'],
+  required: ['present', 'intentMatch', 'groundingMatch', 'delegationReview', 'evidenceCredibility', 'riskRoutingReview', 'debtFallbackVisibility', 'recommendedNext', 'sourcePath'],
+}
+
+function archiveGroundingTrustErrors(trustCheckpoint) {
+  const trust = trustCheckpoint || {}
+  const outcome = trust.groundingOutcome || {}
+  const errors = []
+  if (trust.groundingMatch !== 'pass') errors.push(`grounding-match-${trust.groundingMatch || 'missing'}`)
+  for (const key of ['repositoryFactQuestionCount', 'repositoryFactRescueCount', 'majorStructuralResetCount']) {
+    if (!Number.isInteger(outcome[key]) || outcome[key] < 0) errors.push(`grounding-outcome-${key}-invalid`)
+    else if (outcome[key] > 0) errors.push(`grounding-outcome-${key}-nonzero`)
+  }
+  if (!String(outcome.outcomeEvidence || '').trim()) errors.push('grounding-outcome-evidence-missing')
+  if (!String(outcome.claimBoundary || '').trim()) errors.push('grounding-outcome-claim-boundary-missing')
+  return [...new Set(errors)]
 }
 
 const ARCHIVE_CONTEXT_SCHEMA = {
@@ -171,7 +205,7 @@ function concreteAuthorityRef(value) {
 }
 
 function docsProposalSchemaPrefix(substrate) {
-  return substrate === "docs" ? "schemaVersion: 1\n\n" : ""
+  return substrate === "docs" ? "schemaVersion: 2\n\n" : ""
 }
 
 function canonicalActiveChangePath(value) {
@@ -370,6 +404,43 @@ async function runDelegationArtifactCheck(changeRoot, artifactPhase, workflowPha
   return { ok: errors.length === 0, errors, report, observationBoundary: 'model-independent-process-readback-observed-by-agent-not-host-attestation' }
 }
 // END DELEGATION ARTIFACT CHECK
+
+// BEGIN GROUNDING ARTIFACT CHECK
+// Exact `steadyspec grounding check` readback; packet prose cannot substitute.
+const GROUNDING_CHECK_OBSERVATION_SCHEMA = {
+  type: 'object',
+  properties: {
+    executedArgv: { type: 'array', items: { type: 'string' } },
+    exitCode: { type: 'number' },
+    stdout: { type: 'string' },
+    stderr: { type: 'string' },
+    extraCommands: { type: 'boolean' },
+  },
+  required: ['executedArgv', 'exitCode', 'stdout', 'stderr', 'extraCommands'],
+}
+
+async function runGroundingArtifactCheck(changeRoot, workflowPhase) {
+  const argv = ['steadyspec', 'grounding', 'check', '--change', changeRoot, '--phase', 'verify', '--json']
+  const expectedChangePath = String(changeRoot || '').replace(/\\/g, '/').replace(/^\.\//, '')
+  const observation = await agent(
+    `Execute exactly one read-only SteadySpec process without a shell.\n\nEXACT ARGV JSON:\n${JSON.stringify(argv)}\n\nDo not write files and do not run any other command. Return exact argv, exit code, stdout, stderr, and extraCommands=true if anything else ran.`,
+    { label: 'grounding-artifact-verify', phase: workflowPhase, schema: GROUNDING_CHECK_OBSERVATION_SCHEMA },
+  )
+  const errors = []
+  if (!observation || JSON.stringify(observation.executedArgv) !== JSON.stringify(argv)) errors.push('grounding-check-argv-mismatch')
+  if (observation?.extraCommands !== false) errors.push('grounding-check-extra-command')
+  if (String(observation?.stderr || '').trim()) errors.push('grounding-check-stderr-not-empty')
+  let report = null
+  try { report = JSON.parse(observation?.stdout || '') } catch (error) { errors.push('grounding-check-json-invalid') }
+  if (observation?.exitCode !== 0 || report?.ok !== true) errors.push('grounding-check-not-ready')
+  if (report?.phase !== 'verify') errors.push('grounding-check-phase-mismatch')
+  if (report?.changePath !== expectedChangePath) errors.push('grounding-check-change-identity-mismatch')
+  if (!Array.isArray(report?.results) || !report?.groundingMatch || typeof report.groundingMatch !== 'object') errors.push('grounding-check-report-shape-invalid')
+  if (report?.groundingMatch?.expected !== 'pass' || report?.groundingMatch?.observed !== 'pass') errors.push('grounding-match-not-pass')
+  if (report?.state?.status !== 'reconciled' || !Array.isArray(report?.state?.reconciliations) || report.state.reconciliations.length === 0) errors.push('grounding-state-not-reconciled')
+  return { ok: errors.length === 0, errors: [...new Set(errors)], report, observationBoundary: 'model-independent-process-readback-observed-by-agent-not-host-attestation' }
+}
+// END GROUNDING ARTIFACT CHECK
 
 const ARCHIVE_ITEM_SCHEMA = {
   type: 'object',
@@ -978,6 +1049,10 @@ function escapeArchiveNarrativeLine(value) {
     .replace(/`/g, "&#96;")
 }
 
+function escapeArchiveTableCell(value) {
+  return escapeArchiveNarrativeLine(value).replace(/\r?\n/g, ' ').replace(/\|/g, '\\|')
+}
+
 function archiveSourceRefSafe(value) {
   return typeof value === "string" && value.length > 0 && value.trim() === value && !ARCHIVE_NARRATIVE_UNSAFE.test(value) && !/[\r\n]/.test(value)
 }
@@ -1073,9 +1148,15 @@ function renderArchiveDocument(composition, allowedSourceRefs, facts, claimBlock
   if (!claimBlock || !claimBlock.ok || typeof claimBlock.markdown !== "string") return { ok: false, errors: ["archive-claim-block-invalid"], markdown: "" }
   const allowed = new Set(allowedSourceRefs)
   const countKeys = ["docSyncMustUpdateCount", "docSyncShouldCheckCount", "missingAnchorCount", "fallbackAsProofCount", "riskMisclassificationCount"]
+  const groundingOutcome = facts.groundingOutcome || {}
+  const groundingCountKeys = ["repositoryFactQuestionCount", "repositoryFactRescueCount", "majorStructuralResetCount"]
   if (facts.evidencePath && (!archiveSourceRefSafe(facts.evidencePath) || !allowed.has(facts.evidencePath))) return { ok: false, errors: ["archive-evidence-source-invalid"], markdown: "" }
   if (!Array.isArray(facts.humanDecisionRecordPaths) || facts.humanDecisionRecordPaths.some((value) => !archiveSourceRefSafe(value) || !allowed.has(value))) return { ok: false, errors: ["archive-human-decision-source-invalid"], markdown: "" }
   if (countKeys.some((key) => !Number.isInteger(facts[key]) || facts[key] < 0)) return { ok: false, errors: ["archive-fact-count-invalid"], markdown: "" }
+  if (facts.groundingMatch !== 'pass') return { ok: false, errors: ["archive-grounding-match-not-pass"], markdown: "" }
+  if (groundingCountKeys.some((key) => !Number.isInteger(groundingOutcome[key]) || groundingOutcome[key] !== 0)) return { ok: false, errors: ["archive-grounding-outcome-count-invalid"], markdown: "" }
+  if (!String(groundingOutcome.outcomeEvidence || '').trim()) return { ok: false, errors: ["archive-grounding-outcome-incomplete"], markdown: "" }
+  if (!String(groundingOutcome.claimBoundary || '').trim()) return { ok: false, errors: ["archive-grounding-claim-boundary-missing"], markdown: "" }
   const sections = composition.sections
   const lines = [
     "schemaVersion: 1",
@@ -1095,6 +1176,19 @@ function renderArchiveDocument(composition, allowedSourceRefs, facts, claimBlock
     "## Intent Match",
     "",
     `- Gate 1: ${facts.intentMatch === "pass" ? "pass" : "gap"}`,
+    "",
+    "## Grounding Match",
+    "",
+    "| Field | Value |",
+    "|---|---|",
+    `| Grounding Match | ${facts.groundingMatch} |`,
+    `| Repository-fact question count | ${groundingOutcome.repositoryFactQuestionCount} |`,
+    `| Repository-fact rescue count | ${groundingOutcome.repositoryFactRescueCount} |`,
+    `| Major structural reset count | ${groundingOutcome.majorStructuralResetCount} |`,
+    `| Outcome evidence | ${escapeArchiveTableCell(groundingOutcome.outcomeEvidence)} |`,
+    `| Claim boundary | ${escapeArchiveTableCell(groundingOutcome.claimBoundary)} |`,
+    "",
+    "- Packet completeness and correction history are not delivery value, design proof, or evidence of causality.",
     "",
     "## Evidence Summary",
     "",
@@ -1402,10 +1496,13 @@ const context = await agent(
       read back each target and heading inside the active change. Docs mode also
       enforces that resolution deterministically.
    3. Read trust-checkpoint.md. Return present=true only when it was actually
-      read, and extract Change, Intent Match, Delegation Review, Evidence
-      Credibility, Risk Routing Review, Debt/Fallback Visibility, and
-      Recommended Next exactly. Missing or unreadable checkpoints use
-      present=false and every status value="missing".
+      read, and extract Change, Intent Match, Grounding Match, Delegation Review,
+      Evidence Credibility, Risk Routing Review, Debt/Fallback Visibility, and
+      Recommended Next exactly. Also extract the exact ## Grounding Outcome
+      values: repository-fact question count, repository-fact rescue count,
+      major structural reset count, outcome evidence, and claim boundary. Do
+      not derive these values from packet size or rewrite them. Missing or unreadable
+      checkpoints use present=false and every status value="missing".
       Add the exact read path to sourceArtifactPaths.
    4. Read evidence.md — extract proof results, drift events, accepted debt, fallback.
    5. Run: git diff $(git log --format=%H -- ${changeId} | tail -1)..HEAD --name-only — get list of changed source files.
@@ -1472,6 +1569,32 @@ if (archiveDelegation.gateFailed) {
     recommendedNext: archiveDelegation.delegationErrors.length > 0 || ['blocked', 'misclassified'].includes(archiveDelegation.trust.delegationReview)
       ? 'Re-open intent/delegation, then run /steadyspec:verify again. Do not archive.'
       : 'Run /steadyspec:verify and obtain a current trust checkpoint whose Delegation Review passes and Recommended Next is archive.',
+  }
+}
+
+const archiveGroundingErrors = archiveGroundingTrustErrors(context.trustCheckpoint)
+if (archiveGroundingErrors.length > 0) {
+  return {
+    error: 'archive-grounding-trust-not-ready',
+    status: 'blocked',
+    changeId,
+    groundingErrors: archiveGroundingErrors,
+    groundingMatch: context.trustCheckpoint?.groundingMatch || 'missing',
+    groundingOutcome: context.trustCheckpoint?.groundingOutcome || null,
+    recommendedNext: 'Run /steadyspec:verify, reconcile repository/path/owner/compatibility truth, and obtain Grounding Match=pass. Do not archive.',
+  }
+}
+
+const archiveGroundingArtifactCheck = await runGroundingArtifactCheck(activeIdentity.activeRoot, 'Gather')
+if (!archiveGroundingArtifactCheck.ok) {
+  return {
+    error: 'archive-grounding-artifact-check-failed',
+    status: 'blocked',
+    changeId,
+    groundingErrors: archiveGroundingArtifactCheck.errors,
+    groundingArtifactReport: archiveGroundingArtifactCheck.report,
+    observationBoundary: archiveGroundingArtifactCheck.observationBoundary,
+    recommendedNext: 'Restore and reconcile the grounded transaction, then run verify again. Ordinary green behavior or a complete packet cannot authorize archive.',
   }
 }
 
@@ -1975,6 +2098,8 @@ const renderedArchive = renderArchiveDocument(
   {
     changeId,
     intentMatch: review.blockerCount === 0 ? 'pass' : 'gap',
+    groundingMatch: context.trustCheckpoint.groundingMatch,
+    groundingOutcome: context.trustCheckpoint.groundingOutcome,
     evidencePath: context.evidencePath || '',
     durableTruthPassed: durableTruth.canProceed === true,
     humanDecisionRecordPaths: context.humanDecisionRecordPaths || [],
@@ -2047,6 +2172,11 @@ return {
   transactionStatus: 'needs-user',
   transaction: archivePending,
   observationBoundary: archivePrepare.observationBoundary,
+  grounding: {
+    match: context.trustCheckpoint.groundingMatch,
+    outcome: context.trustCheckpoint.groundingOutcome,
+    artifactCheck: archiveGroundingArtifactCheck,
+  },
   crossReview: {
     readiness: crossReviewPreflight.readiness,
     claimAllowed: crossReviewPreflight.claimAllowed,

@@ -26,6 +26,15 @@ For other primitives, subagents are execution aids, not proof. Use them only for
 - OpenSpec substrate: `openspec/changes/<id>/{proposal,tasks}.md` plus `.agent/{evidence,review,doc-sync}.md` when no project-local names exist.
 - Issue tracker: issue body sections `## Intent`, `## Evidence`, `## Review`, and `## Doc Sync`.
 - v0.3 responsibility artifacts may live inside proposal/evidence/review/archive or as siblings: decision ledger, attention report, `trust-checkpoint.md`, `handoff-snapshot.md`, and re-slice events.
+- Level 2-3 grounding artifacts live with the active change: `grounding.md`,
+  machine-produced `grounding-lock.json`, and proposal `## Grounding Readiness`.
+  Grounding is a readiness relation inside propose/apply/verify, not a sixth verb.
+- Level 2-3 apply also uses machine-produced `grounding-state.json`, a
+  one-slice `grounding-slice-plan.json`, and `evidence.md#grounding-reconciliation`.
+  Prepare the checkpoint before consequential edits, start exactly one slice,
+  then reconcile it before another slice may start. `re-ground-required` is a
+  blocking state, not a documentation result that permits continuation. A
+  later evidence rewrite must preserve the fingerprinted reconciliation rows.
 
 ## Artifact State
 
@@ -35,7 +44,9 @@ For other primitives, subagents are execution aids, not proof. Use them only for
   - evidence: proof signal, result, coverage limit, and fallback/debt if any
   - review: pass/blocker/debt/doc-sync finding against intent
   - doc-sync: docs changed, or no-op reason
-  - trust checkpoint: intent match, evidence credibility, risk routing review, debt/fallback visibility, and recommended next action
+  - trust checkpoint: intent match, Grounding Match, delegation review, evidence
+    credibility, risk routing review, debt/fallback visibility, recommended next
+    action, and the Grounding Outcome cost/correction observations
   - handoff snapshot: current intent, active change path, ledger summary, pending high-risk decisions, proof status, drift, debt/fallback, next safest action
 - If intent changes after evidence or review exists, downstream evidence/review/doc-sync records are stale until refreshed. Do not route past a stale record.
 
@@ -48,20 +59,34 @@ For other primitives, subagents are execution aids, not proof. Use them only for
 
 - `steadyspec-explore`: clarify intent.
 - `steadyspec-context-archaeology`: recover confirmed history and unknown context.
+- `steadyspec-context-archaeology`: for full-governed work, also recover the
+  candidate responsibility, strongest competing responsibility, decisive
+  repository probe, and consequential consumer/provider relations used by
+  `grounding.md`.
 - `steadyspec-grill`: harden the decision tree.
 - `steadyspec-debate`: compare competing directions.
 - `steadyspec-propose/references/governed-proposal-path.md`: high-risk proposal path.
 
 ## Change Record
 
-- `steadyspec-propose`: write intent and stop conditions.
-- `steadyspec-apply`: implement one slice with proof signal and evidence.
-- `steadyspec-verify`: run a trust checkpoint before archive, handoff, or risky continuation.
+- `steadyspec-propose`: write intent and stop conditions; for Level 2-3, prepare
+  and bind grounded readiness before proposed means become ready.
+- `steadyspec-apply`: checkpoint, start, implement, prove, and reconcile one
+  grounded slice before the next consequential edit.
+- `steadyspec-verify`: run a trust checkpoint before archive, handoff, or risky
+  continuation. For Level 2-3, run exact verify-phase grounding readback and keep
+  Grounding Match separate from intent and evidence. Green behavior cannot
+  override a repository-fact question, repository-fact rescue, structural
+  reset, or unresolved path/owner/compatibility mismatch.
 - `steadyspec-review-against-intent`: check implementation against intent.
 - `steadyspec-doc-sync`: write implemented truth back to durable records.
-- `steadyspec-archive`: close after truth is durable.
+- `steadyspec-archive`: close after truth is durable and every trust gate,
+  including Grounding Match, passes; preserve grounding corrections without
+  turning packet completeness into delivery value or causal proof.
 
 ## Scale
 
 - `steadyspec-human-decision-record`: record human-owned value/risk decisions.
-- `steadyspec-strategy-rollup`: summarize repeated local signals for human review.
+- `steadyspec-strategy-rollup`: summarize repeated local signals for human
+  review; treat repository-fact question/rescue and structural-reset counts as
+  signals only.

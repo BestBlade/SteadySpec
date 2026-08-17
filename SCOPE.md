@@ -61,13 +61,14 @@ conformance. Ordinary users may adopt the current software lifecycle without usi
 protocol. Neither independence statement makes the protocol a replacement
 product.
 
-## v0.7 source distribution boundary
+## v0.8 development-candidate distribution boundary
 
-v0.7.0 is distributed only through the official Git repository and is blocked
-from npm publication by `package.json`. Users install a locally built tarball
-from a trusted tag or commit. Local validation and CI are bounded evidence, not
-registry publication, third-party adoption, semantic truth, or human release
-authority.
+`0.8.0-dev.1` is distributed only as a source-built real-work candidate and is
+blocked from npm publication by `package.json`. Users install a locally built
+tarball from a trusted commit. Local validation, CI, and ordinary dogfood are
+bounded evidence, not a passing replay/blind pilot, registry publication,
+third-party adoption, semantic truth, or human release authority. Historical
+v0.7 evidence remains under `release-evidence/v0.7.0/`.
 
 ## v0.6 closure product boundary
 

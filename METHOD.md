@@ -154,6 +154,7 @@ These appear throughout the mechanisms. Each names the thing whose absence is wh
 | **Direction map** | An optional pre-mainline record of plausible directions, promoted choices, parked options, rejected options, evidence needed, and reopen triggers. |
 | **Evidence contract** | An optional record that names a claim, what would support it, what would falsify it, and what coverage limits remain. |
 | **Mainline decision** | A proposal or archive section that records why one direction became the default path while alternatives remained parked or rejected. |
+| **Grounding Contract** | For full-governed work, a compact pre-implementation gate that source-binds the candidate responsibility and strongest competitor, consequential Consumer/Provider claims, unresolved repository facts, and any legitimate human escalation. It is a readiness input, not proof that the interpretation or design is correct. |
 
 Additional vocabulary (working medium, unit of work, finalized record) is defined in context within each mechanism.
 
@@ -162,6 +163,16 @@ Additional vocabulary (working medium, unit of work, finalized record) is define
 ### Mechanism
 
 Before producing output, write the intent in a form that can later be checked. The intent record does not need to be large. It needs to name the desired change, the boundary of the work, the evidence expected before completion, and the stop condition.
+
+For consequential work in an existing system, a clear intent is necessary but
+not sufficient for implementation readiness. Before proposed means become
+ready, bind them to a Grounding Contract that recovers the smallest relevant
+source scope, challenges the proposed responsibility against its strongest
+competitor, records consequential Consumer/Provider relations, and reaches zero
+unresolved repository facts. Repository facts remain Agent work; only
+source-irreducible product, domain, risk, or authority choices go to the human. This
+prevents a plausible first reading from becoming the governing plan merely
+because it was expressed confidently.
 
 This prevents the most common drift: output accumulates, then the team retrofits a story that makes the output look intended.
 
@@ -175,27 +186,43 @@ Before starting:
 1. State the intended outcome.
 2. State what is outside the work.
 3. State what observable checks would make completion credible.
-4. State when to stop or re-open intent.
+4. For full-governed existing-system work, challenge the proposed
+   responsibility placement, source-bind consequential Consumer/Provider
+   relations, and block while a repository fact remains unresolved.
+5. State when to stop or re-open intent.
 
 ## 2. Context Before Confidence
 
 ### Mechanism
 
-When history is unclear, recover confirmed context before proposing or changing direction. Unknown history must stay labeled as unknown. Do not turn plausible memory into durable fact.
+Before confidence, recover the smallest source scope that makes the affected
+behavior real: current responsibility, consequential consumers/providers, and
+the existing seam. Observe compatibility and failure behavior where they are
+consequential rather than manufacturing a universal checklist. When history
+is unclear, also separate confirmed history from inference and unknowns. Do not
+turn plausible memory into durable fact.
 
 This prevents context drift: the group acts as though it remembers why earlier choices were made, but the record no longer supports that confidence.
 
 ### Example In Software SDD
 
-`steadyspec-context-archaeology` separates confirmed history, missing context, stale assumptions, and constraints before a proposal, debate, or implementation pass.
+`steadyspec-context-archaeology` supplies source-bound current-system facts and,
+when needed, separates confirmed history, missing context, stale assumptions,
+and constraints. The full-governed proposal path records these in
+`grounding.md`, challenges the proposed owner/path against its strongest
+repository-backed alternative, confirms consequential Consumer/Provider
+relations, and blocks implementation on any unresolved repository fact.
 
 ### Transferable Shape
 
-Before relying on history:
-1. List confirmed facts with source links.
-2. List unknowns separately.
-3. Convert confirmed history into constraints.
-4. Keep guesses out of the durable record.
+Before relying on context:
+1. Trace a bounded responsibility and dependency scope to source observations.
+2. Challenge the candidate owner with the strongest source-backed alternative.
+3. Record consequential Consumer and Provider values separately.
+4. Inspect compatibility and existing seams where they can change the plan.
+5. Continue investigating or block when a repository fact remains unresolved.
+6. Escalate only a source-irreducible human-owned decision, with the completed
+   repository work and exact decision recorded. Keep guesses out of the record.
 
 ## 3. Decision Pressure Before Agreement
 
@@ -227,7 +254,15 @@ This prevents execution drift: production changes the target, but the record sti
 
 ### Example In Software SDD
 
-`steadyspec-apply` defines a proof signal, makes a minimal implementation slice, runs the check, records evidence, and stops on drift. TDD is one special case where the observable check is an automated test.
+`steadyspec-apply` first prepares a machine-bound checkpoint that preserves the
+current dirty-work inventory. Before each consequential slice it binds a
+`grounding-slice-plan.json`, then makes the minimal implementation, runs the
+proof, and reconciles every actual path delta in `evidence.md`. A post-checkpoint
+source edit is an implementation candidate, not retroactive proof that the
+original source lock was stale. An unplanned surface, novelty, owner/dependency
+move, compatibility delta, or parallel truth/path concern enters
+`re-ground-required` and blocks the next slice. TDD is one special case where
+the observable check is an automated test.
 
 ### Transferable Shape
 
@@ -235,7 +270,10 @@ During production:
 1. Work in small units.
 2. Attach each unit to an observable check.
 3. Record pass, fail, fallback, or blocked explicitly.
-4. Stop when the check shows the intent needs revision.
+4. Compare the actual changed surface with the grounded slice plan; do not let
+   a complete-looking evidence record launder an unplanned structure.
+5. Stop and re-ground when the check shows the intent or grounded structure
+   needs revision.
 
 ## 5. Output-Vs-Intent Review
 
@@ -247,7 +285,12 @@ This prevents validation drift: evidence proves one thing, but the team uses it 
 
 ### Example In Software SDD
 
-`steadyspec-review-against-intent` checks implementation against intent, evidence gaps, residual debt, and whether doc-sync or archive can proceed.
+`steadyspec-review-against-intent` checks implementation against intent, evidence
+gaps, residual debt, and whether doc-sync or archive can proceed. For Level 2-3,
+verify also records **Grounding Match** separately from Intent Match and Evidence
+Credibility. Passing compilation or behavior tests cannot make Grounding Match
+pass while a parallel path, ownership/dependency move, unresolved structural
+fact, or unreconciled slice remains.
 
 ### Transferable Shape
 
@@ -256,6 +299,11 @@ Before accepting output:
 2. Compare output to each stated boundary.
 3. Mark evidence gaps separately from defects.
 4. Do not treat fallback as proof.
+5. Count repository-fact questions, repository-fact rescues, and major
+   structural resets. Any non-zero count blocks the claimed first-direction
+   Grounding Match instead of being rewritten as ordinary iteration.
+6. A complete and credible packet does not prove semantic correctness,
+   prevention, or effectiveness.
 
 ## 6. Durable Record Sync
 
@@ -287,7 +335,10 @@ This prevents archive truth drift: the archive becomes a success narrative inste
 
 ### Example In Software SDD
 
-`steadyspec-archive` verifies human decision records, review status, doc-sync, accepted debt, and follow-up links before closing the change.
+`steadyspec-archive` verifies human decision records, review status, Grounding
+Match, doc-sync, accepted debt, and follow-up links before closing the change.
+It preserves the verified grounding outcome fields byte-for-field in the archive;
+it does not convert correction history or packet completeness into delivery value.
 
 ### Transferable Shape
 
@@ -296,6 +347,8 @@ Before declaring work finalized:
 2. Separate process outputs from human-owned decisions.
 3. Mark fallbacks as residual risk, not validation.
 4. Preserve unresolved debt with an owner or follow-up.
+5. Preserve grounding corrections, resets, and claim boundaries; never
+   summarize them away into a clean success narrative.
 
 ## 8. Local Signals To Strategy
 
@@ -307,7 +360,10 @@ This prevents strategy drift: local patches accumulate while the real operating 
 
 ### Example In Software SDD
 
-`steadyspec-strategy-rollup` gathers repeated local signals, proposes doc updates, and hands value judgments to `steadyspec-human-decision-record`.
+`steadyspec-strategy-rollup` gathers repeated local signals, including repository-
+fact questions, repository-fact rescues, and structural resets;
+it proposes doc updates and hands value judgments to
+`steadyspec-human-decision-record`.
 
 ### Transferable Shape
 

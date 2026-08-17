@@ -7,7 +7,8 @@ preserve authorized purpose, challenge questionable means without usurpation,
 avoid premature low-ceiling convergence, and keep claims inside evidence. It
 does not create, transfer, or discharge responsibility.
 
-SteadySpec v0.7.0 is source-distributed. The current normative,
+SteadySpec `0.8.0-dev.1` is a source-distributed real-work candidate. It is not
+a stable release and its replay/pilot evidence remains open. The current normative,
 compatibility-protected software reference lifecycle is
 `explore -> propose -> apply -> verify -> archive`. It is a means of realizing
 the product purpose, not the purpose itself. The experimental
@@ -68,8 +69,9 @@ See [phases.md](phases.md). Keep this list single-source; do not duplicate the p
 
 When a user asks an agent to use this package in a project, the agent should:
 
-1. Clone the official repository, pin a trusted tag or commit, run
-   `npm run validate`, build with `npm pack`, and install that local tarball.
+1. Clone the official repository, pin a trusted tag or commit, run the direct
+   CLI smoke with `npm test`, build with `npm pack`, and install that local
+   tarball. The smoke proves entrypoint reachability only.
 2. Start from `steadyspec-adopt`.
 3. Choose a governance level from [adoption-guide.md](adoption/steadyspec-adopt/references/adoption-guide.md).
 4. Choose a substrate from [substrates.md](adoption/steadyspec-adopt/references/substrates.md): plain docs, OpenSpec, or existing issues/docs.

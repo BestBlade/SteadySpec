@@ -89,7 +89,7 @@ function concreteAuthorityRef(value) {
 }
 
 function docsProposalSchemaPrefix(substrate) {
-  return substrate === "docs" ? "schemaVersion: 1\n\n" : ""
+  return substrate === "docs" ? "schemaVersion: 2\n\n" : ""
 }
 
 function canonicalActiveChangePath(value) {
@@ -289,6 +289,43 @@ async function runDelegationArtifactCheck(changeRoot, artifactPhase, workflowPha
 }
 // END DELEGATION ARTIFACT CHECK
 
+// BEGIN GROUNDING ARTIFACT CHECK
+// Exact `steadyspec grounding check` readback; packet prose cannot substitute.
+const GROUNDING_CHECK_OBSERVATION_SCHEMA = {
+  type: 'object',
+  properties: {
+    executedArgv: { type: 'array', items: { type: 'string' } },
+    exitCode: { type: 'number' },
+    stdout: { type: 'string' },
+    stderr: { type: 'string' },
+    extraCommands: { type: 'boolean' },
+  },
+  required: ['executedArgv', 'exitCode', 'stdout', 'stderr', 'extraCommands'],
+}
+
+async function runGroundingArtifactCheck(changeRoot, workflowPhase) {
+  const argv = ['steadyspec', 'grounding', 'check', '--change', changeRoot, '--phase', 'verify', '--json']
+  const expectedChangePath = String(changeRoot || '').replace(/\\/g, '/').replace(/^\.\//, '')
+  const observation = await agent(
+    `Execute exactly one read-only SteadySpec process without a shell.\n\nEXACT ARGV JSON:\n${JSON.stringify(argv)}\n\nDo not write files and do not run any other command. Return exact argv, exit code, stdout, stderr, and extraCommands=true if anything else ran.`,
+    { label: 'grounding-artifact-verify', phase: workflowPhase, schema: GROUNDING_CHECK_OBSERVATION_SCHEMA },
+  )
+  const errors = []
+  if (!observation || JSON.stringify(observation.executedArgv) !== JSON.stringify(argv)) errors.push('grounding-check-argv-mismatch')
+  if (observation?.extraCommands !== false) errors.push('grounding-check-extra-command')
+  if (String(observation?.stderr || '').trim()) errors.push('grounding-check-stderr-not-empty')
+  let report = null
+  try { report = JSON.parse(observation?.stdout || '') } catch (error) { errors.push('grounding-check-json-invalid') }
+  if (observation?.exitCode !== 0 || report?.ok !== true) errors.push('grounding-check-not-ready')
+  if (report?.phase !== 'verify') errors.push('grounding-check-phase-mismatch')
+  if (report?.changePath !== expectedChangePath) errors.push('grounding-check-change-identity-mismatch')
+  if (!Array.isArray(report?.results) || !report?.groundingMatch || typeof report.groundingMatch !== 'object') errors.push('grounding-check-report-shape-invalid')
+  if (report?.groundingMatch?.expected !== 'pass' || report?.groundingMatch?.observed !== 'pass') errors.push('grounding-match-not-pass')
+  if (report?.state?.status !== 'reconciled' || !Array.isArray(report?.state?.reconciliations) || report.state.reconciliations.length === 0) errors.push('grounding-state-not-reconciled')
+  return { ok: errors.length === 0, errors: [...new Set(errors)], report, observationBoundary: 'model-independent-process-readback-observed-by-agent-not-host-attestation' }
+}
+// END GROUNDING ARTIFACT CHECK
+
 const CROSS_REVIEW_STATE_SCHEMA = {
   type: 'object',
   properties: {
@@ -356,10 +393,29 @@ const VERIFY_CONTEXT_SCHEMA = {
   required: ['changeId', 'changeDir', 'substrate', 'proposalPath', 'evidencePath', 'checkpointPath', 'handoffPath', 'intent', 'delegationBoundary', 'completedSlices', 'ledgerEntries', 'evidenceSource', 'crossReviewState'],
 }
 
+const GROUNDING_OUTCOME_SCHEMA = {
+  type: 'object',
+  properties: {
+    repositoryFactQuestionCount: { type: 'number' },
+    repositoryFactRescueCount: { type: 'number' },
+    majorStructuralResetCount: { type: 'number' },
+    outcomeEvidence: { type: 'string' },
+    claimBoundary: { type: 'string' },
+  },
+  required: [
+    'repositoryFactQuestionCount',
+    'repositoryFactRescueCount',
+    'majorStructuralResetCount',
+    'outcomeEvidence',
+    'claimBoundary',
+  ],
+}
+
 const TRUST_CHECKPOINT_SCHEMA = {
   type: 'object',
   properties: {
     intentMatch: { type: 'string', enum: ['pass', 'gap', 'blocked'] },
+    groundingMatch: { type: 'string', enum: ['pass', 'gap', 'blocked'] },
     delegationReview: { type: 'string', enum: ['pass', 'misclassified', 'blocked'] },
     evidenceCredibility: { type: 'string', enum: ['pass', 'gap', 'blocked'] },
     riskRoutingReview: { type: 'string', enum: ['pass', 'misclassified', 'blocked'] },
@@ -372,9 +428,11 @@ const TRUST_CHECKPOINT_SCHEMA = {
     riskMisclassifications: { type: 'array', items: { type: 'string' } },
     pendingUserDecisions: { type: 'array', items: { type: 'string' } },
     rationale: { type: 'string' },
+    groundingOutcome: GROUNDING_OUTCOME_SCHEMA,
   },
   required: [
     'intentMatch',
+    'groundingMatch',
     'delegationReview',
     'evidenceCredibility',
     'riskRoutingReview',
@@ -384,7 +442,47 @@ const TRUST_CHECKPOINT_SCHEMA = {
     'evidenceGaps',
     'pendingUserDecisions',
     'rationale',
+    'groundingOutcome',
   ],
+}
+
+function groundingOutcomeGateErrors(groundingRequired, checkpoint) {
+  const errors = []
+  const outcome = checkpoint?.groundingOutcome || {}
+  const metricKeys = [
+    'repositoryFactQuestionCount',
+    'repositoryFactRescueCount',
+    'majorStructuralResetCount',
+  ]
+  for (const key of metricKeys) {
+    if (!Number.isInteger(outcome[key]) || outcome[key] < 0) errors.push(`grounding-outcome-${key}-invalid`)
+    else if (outcome[key] > 0) errors.push(`grounding-outcome-${key}-nonzero`)
+  }
+  if (!String(outcome.outcomeEvidence || '').trim()) errors.push('grounding-outcome-evidence-missing')
+  if (!String(outcome.claimBoundary || '').trim()) errors.push('grounding-outcome-claim-boundary-missing')
+  if (!groundingRequired) errors.push('grounding-contract-not-activated')
+  return [...new Set(errors)]
+}
+
+function applyGroundingCheckpointRouting(groundingRequired, checkpoint) {
+  const next = {
+    ...checkpoint,
+    pendingUserDecisions: [...(checkpoint.pendingUserDecisions || [])],
+    evidenceGaps: [...(checkpoint.evidenceGaps || [])],
+  }
+  const errors = groundingOutcomeGateErrors(groundingRequired, next)
+  if (!groundingRequired) next.groundingMatch = 'gap'
+  else if (errors.length > 0) next.groundingMatch = 'blocked'
+  if (next.groundingMatch === 'blocked') {
+    next.recommendedNext = 'stop'
+    const reason = `Grounding Match blocked: ${errors.join(', ') || 'declared-grounding-blocker'}.`
+    if (!next.pendingUserDecisions.includes(reason)) next.pendingUserDecisions.push(reason)
+  } else if (next.groundingMatch !== 'pass' && next.recommendedNext === 'archive') {
+    next.recommendedNext = 'continue'
+    const reason = 'Archive was withheld because Grounding Match is not pass.'
+    if (!next.evidenceGaps.includes(reason)) next.evidenceGaps.push(reason)
+  }
+  return { gateFailed: next.groundingMatch === 'blocked', errors, checkpoint: next }
 }
 
 const WRITE_RESULT_SCHEMA = {
@@ -987,6 +1085,47 @@ function parseEvidenceEvents(text, heading, fields, view) {
   return events
 }
 
+const GROUNDING_RECONCILIATION_HEADER = ['Slice', 'Changed surface', 'Planned basis', 'Owner/dependency delta', 'Compatibility delta', 'Parallel truth/path check', 'Result']
+
+function parseGroundingReconciliationRows(text) {
+  const marker = '## Grounding Reconciliation'
+  const start = String(text || '').indexOf(marker)
+  if (start < 0) return []
+  const remainder = String(text).slice(start + marker.length)
+  const nextHeading = remainder.search(/^## /m)
+  const section = nextHeading >= 0 ? remainder.slice(0, nextHeading) : remainder
+  const rows = []
+  for (const line of section.split(/\r?\n/)) {
+    const cells = splitMarkdownRow(line)
+    if (cells.length !== 7 || cells[0] === 'Slice' || /^-+$/.test(cells[0])) continue
+    const row = {}
+    GROUNDING_RECONCILIATION_HEADER.forEach((field, index) => { row[field] = String(cells[index] || '').replace(/^`|`$/g, '') })
+    rows.push(row)
+  }
+  return rows
+}
+
+function renderGroundingReconciliationRows(rows) {
+  if (!(rows || []).length) return ''
+  const rendered = rows.map(row => `| ${row.Slice} | \`${row['Changed surface']}\` | ${row['Planned basis']} | ${row['Owner/dependency delta']} | ${row['Compatibility delta']} | ${row['Parallel truth/path check']} | ${row.Result} |`).join('\n')
+  return `\n## Grounding Reconciliation\n\n| ${GROUNDING_RECONCILIATION_HEADER.join(' | ')} |\n|---|---|---|---|---|---|---|\n${rendered}\n`
+}
+
+function upsertGroundingReconciliation(text, incomingRows, sliceId) {
+  const existing = parseGroundingReconciliationRows(text).filter(row => row.Slice !== sliceId)
+  const marker = '## Grounding Reconciliation'
+  const raw = String(text || '')
+  const start = raw.indexOf(marker)
+  let without = raw
+  if (start >= 0) {
+    const remainder = raw.slice(start + marker.length)
+    const next = remainder.search(/^## /m)
+    const end = next >= 0 ? start + marker.length + next : raw.length
+    without = `${raw.slice(0, start).trimEnd()}\n\n${raw.slice(end).trimStart()}`.trimEnd()
+  }
+  return `${without}${renderGroundingReconciliationRows([...existing, ...incomingRows])}\n`
+}
+
 function parsePreservedEvidence(text, view) {
   const pattern = /<!-- steadyspec-preserved-evidence-json-v1 ([\s\S]*?) -->/g
   for (const match of text.matchAll(pattern)) {
@@ -1017,6 +1156,7 @@ function normalizeEvidenceDocument(source) {
     slices: [],
     driftEvents: [],
     reSliceEvents: [],
+    groundingReconciliations: [],
     preservedSources: [],
     gaps: [],
     warnings: [],
@@ -1033,6 +1173,7 @@ function normalizeEvidenceDocument(source) {
   }
 
   const parseText = checked.source.content.replace(/^\uFEFF/, "")
+  view.groundingReconciliations = parseGroundingReconciliationRows(parseText)
   parsePreservedEvidence(parseText, view)
   const sliceMatches = [...parseText.matchAll(/^## Slice ([^:\r\n]+):[ \t]*(.*)$/gm)]
   const hasCanonicalTable = parseText.includes("| Field | Value |") && sliceMatches.length > 0
@@ -1216,6 +1357,7 @@ ${driftRows}
 | Timestamp | Slice | Type | Risk | Owner | Impact |
 |-----------|-------|------|------|-------|--------|
 ${reSliceRows}
+${renderGroundingReconciliationRows(view.groundingReconciliations || [])}
 
 ## Summary
 
@@ -1497,6 +1639,8 @@ if (initialDelegationErrors.length === 0) {
   }
 }
 
+const groundingRequired = delegationArtifactCheck?.report?.groundingStatus === 'grounded'
+
 const evidenceView = normalizeEvidenceDocument(context.evidenceSource)
 const evidencePolicy = evidenceVerificationPolicy(evidenceView)
 
@@ -1586,23 +1730,41 @@ let checkpoint = await agent(
    CROSS-REVIEW WARNINGS: ${(crossReviewPreflight.warnings || []).join('; ') || 'none'}
    CROSS-REVIEW ERRORS: ${(crossReviewPreflight.errors || []).join('; ') || 'none'}
 
+   GROUNDING CONTRACT REQUIRED: ${groundingRequired}
+   GROUNDING STATE FROM DETERMINISTIC APPLY READBACK: ${delegationArtifactCheck?.report?.groundingReadiness?.state?.status || 'not-activated'}
+   GROUNDING RECONCILIATIONS: ${JSON.stringify(delegationArtifactCheck?.report?.groundingReadiness?.state?.reconciliations || [])}
+
    Gates:
    1. Output-vs-authorized-outcome and hard-constraints: pass/gap/blocked.
-   2. Delegation review: pass/misclassified/blocked. Confirm changed
+   2. Grounding Match: pass/gap/blocked, separate from Intent Match and Evidence
+      Credibility. It cannot pass when the contract is not activated, the state
+      is not reconciled, a parallel path/owner/dependency/compatibility concern
+      remains, or a repository-fact question, repository-fact rescue, or major
+      structural reset count is non-zero. Compilation and ordinary behavior
+      proof cannot override this.
+   3. Delegation review: pass/misclassified/blocked. Confirm changed
       assumptions/means stayed inside Delegated Decisions and every
       consequential challenge has a recorded owner/resolution. A missing or
       non-ready boundary, or unauthorized purpose/constraint change, is blocked.
-   3. Evidence credibility: pass/gap/blocked. Do not treat fallback as proof.
-   4. Risk routing review: pass/misclassified/blocked. Hard high-risk triggers
+   4. Evidence credibility: pass/gap/blocked. Do not treat fallback as proof.
+   5. Risk routing review: pass/misclassified/blocked. Hard high-risk triggers
       from ARTIFACT_CONTRACT.md cannot be downgraded by agent judgment.
-   5. Debt/fallback visibility: pass/gap/blocked.
-   6. Recommend exactly one next safest action:
+   6. Debt/fallback visibility: pass/gap/blocked.
+   7. Return Grounding Outcome with non-negative integer counts for repository-
+      fact questions, repository-fact rescues, and major structural resets.
+      Count documented events; do not infer success from zero. Cite outcome
+      evidence and state explicitly that packet completeness does not prove
+      semantic correctness, causality, or general effectiveness.
+   8. Recommend exactly one next safest action:
       continue, archive, handoff, re-open-intent, or stop.
 
    Return must-read decisions first, then needs-glance decisions, then collapsed
    low-risk agent-owned ledger count.`,
   { label: 'trust-checkpoint', phase: 'Responsibility', schema: TRUST_CHECKPOINT_SCHEMA },
 )
+
+const groundingGate = applyGroundingCheckpointRouting(groundingRequired, checkpoint)
+checkpoint = groundingGate.checkpoint
 
 if (closure.enabled && closure.status !== 'candidate-ready') {
   checkpoint.evidenceGaps = [
@@ -1668,16 +1830,26 @@ const writeResult = await agent(
    Write trust-checkpoint.md with exactly one ## Trust Checkpoint section containing this minimum table:
    | Field | Value |
    |-------|-------|
-   | Change | ${context.changeId} |
-   | Intent Match | ${checkpoint.intentMatch} |
-   | Delegation Review | ${checkpoint.delegationReview} |
+    | Change | ${context.changeId} |
+    | Intent Match | ${checkpoint.intentMatch} |
+    | Grounding Match | ${checkpoint.groundingMatch} |
+    | Delegation Review | ${checkpoint.delegationReview} |
    | Evidence Credibility | ${checkpoint.evidenceCredibility} |
    | Risk Routing Review | ${checkpoint.riskRoutingReview} |
    | Debt/Fallback Visibility | ${checkpoint.debtFallbackVisibility} |
    | Cross-Review Readiness | ${crossReviewPreflight.readiness} |
    | Cross-Review Claim Allowed | ${crossReviewPreflight.claimAllowed} |
    | Cross-Review Run Trace | ${crossReviewPreflight.runJson || 'None'} |
-   | Recommended Next | ${checkpoint.recommendedNext} |
+    | Recommended Next | ${checkpoint.recommendedNext} |
+
+   Then write exactly one ## Grounding Outcome section with this table:
+   | Field | Value |
+   |-------|-------|
+   | Repository-fact question count | ${checkpoint.groundingOutcome.repositoryFactQuestionCount} |
+   | Repository-fact rescue count | ${checkpoint.groundingOutcome.repositoryFactRescueCount} |
+   | Major structural reset count | ${checkpoint.groundingOutcome.majorStructuralResetCount} |
+   | Outcome evidence | ${checkpoint.groundingOutcome.outcomeEvidence} |
+   | Claim boundary | ${checkpoint.groundingOutcome.claimBoundary} |
 
    Include must-read decisions, evidence gaps, risk misclassifications, pending
    user decisions, cross-review warnings/errors, and next safest action
@@ -1724,12 +1896,21 @@ if (writeResult.checkpointPath !== activeIdentity.checkpointPath) writeGateError
 if (writeResult.handoffWritten && writeResult.handoffPath !== activeIdentity.handoffPath) writeGateErrors.push('handoff-path-mismatch')
 if (context.substrate === 'docs' && (!docsCheck || docsCheck.status !== 'pass')) writeGateErrors.push(`docs-check-${docsCheck?.status || 'missing'}`)
 let postWriteDelegationCheck = null
+let postWriteGroundingCheck = null
+if (writeGateErrors.length === 0) {
+  if (groundingRequired) {
+    postWriteGroundingCheck = await runGroundingArtifactCheck(activeIdentity.activeRoot, 'Handoff')
+    if (!postWriteGroundingCheck.ok) writeGateErrors.push(...postWriteGroundingCheck.errors)
+    if (postWriteGroundingCheck.report?.groundingMatch?.observed !== checkpoint.groundingMatch) writeGateErrors.push('grounding-readback-match-mismatch')
+  }
+}
 if (writeGateErrors.length === 0) {
   postWriteDelegationCheck = await runDelegationArtifactCheck(activeIdentity.activeRoot, 'verify', 'Handoff')
   if (!postWriteDelegationCheck.ok) writeGateErrors.push(...postWriteDelegationCheck.errors)
   const expectedTrustGates = {
     change: activeIdentity.changeId,
     intentMatch: checkpoint.intentMatch,
+    groundingMatch: checkpoint.groundingMatch,
     delegationReview: checkpoint.delegationReview,
     evidenceCredibility: checkpoint.evidenceCredibility,
     riskRoutingReview: checkpoint.riskRoutingReview,
@@ -1746,6 +1927,7 @@ phase('Report')
 
 log(`Trust checkpoint for ${context.changeId}:`)
 log(`  intent: ${checkpoint.intentMatch}`)
+log(`  grounding: ${checkpoint.groundingMatch}`)
 log(`  delegation: ${checkpoint.delegationReview}`)
 log(`  evidence: ${checkpoint.evidenceCredibility}`)
 log(`  risk routing: ${checkpoint.riskRoutingReview}`)
@@ -1771,11 +1953,12 @@ if (docsCheck) {
 
 return {
   changeId: context.changeId,
-  status: delegationGate.gateFailed || checkpoint.recommendedNext === 'stop' || writeGateErrors.length > 0 ? 'blocked' : 'verified',
+  status: delegationGate.gateFailed || groundingGate.gateFailed || checkpoint.recommendedNext === 'stop' || writeGateErrors.length > 0 ? 'blocked' : 'verified',
   checkpoint,
   activeIdentity,
   writeGateErrors,
   postWriteDelegationCheck,
+  postWriteGroundingCheck,
   closure,
   crossReview: {
     readiness: crossReviewPreflight.readiness,

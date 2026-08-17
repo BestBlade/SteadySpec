@@ -173,6 +173,9 @@ Usage:
   steadyspec check <change-id-or-path> --phase <proposal|apply|verify|archive> [--substrate docs] [--json]
   steadyspec delegation-path-check --change-id <id> --substrate <openspec|docs|meta|custom> --change-root <path> [--change-base <path>] [--json]
   steadyspec delegation-check --change <repo-relative-change-path> --phase <proposal|apply|verify|archive> [--json]
+  steadyspec grounding prepare --change <repo-relative-change-path> --phase <proposal|apply> [--json]
+  steadyspec grounding check --change <repo-relative-change-path> --phase <proposal|apply|verify> [--json]
+  steadyspec grounding <slice-start|slice-reconcile> --change <repo-relative-change-path> --slice <slice-id> [--json]
   steadyspec cross-review --change <change-id-or-path> [--reviewer claude] [--mode design|review|debate|evaluate] [--run|--run-if-needed]
   steadyspec closure --change <change-id-or-path> --prepare|--status|--run-proofs|--check [--json]
   steadyspec assurance reduce --trace <file> --json
@@ -601,7 +604,7 @@ function writeSubstrateState(substrateFile, substrate, dryRun) {
   if (substrate.primary === "docs") {
     state.contract = {
       name: "steadyspec-docs",
-      version: 2,
+      version: 3,
       path: ".steadyspec/substrates/docs/contract.json",
       templates: ".steadyspec/substrates/docs/templates",
     };
@@ -761,6 +764,19 @@ async function main() {
     if (!fs.existsSync(script)) {
       console.error("[steadyspec] closure support is not installed. Expected: " + script);
       console.error("[steadyspec] Reinstall or update SteadySpec before using `steadyspec closure`.");
+      process.exitCode = 1;
+      return;
+    }
+    const result = spawnSync(process.execPath, [script, ...process.argv.slice(3)], { cwd: process.cwd(), stdio: "inherit", windowsHide: true });
+    if (result.error) throw result.error;
+    process.exitCode = result.status === null ? 1 : result.status;
+    return;
+  }
+  if (process.argv[2] === "grounding") {
+    const script = path.join(__dirname, "grounding.js");
+    if (!fs.existsSync(script)) {
+      console.error("[steadyspec] grounding support is not installed. Expected: " + script);
+      console.error("[steadyspec] Reinstall or update SteadySpec before using `steadyspec grounding`.");
       process.exitCode = 1;
       return;
     }

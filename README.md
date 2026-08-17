@@ -74,16 +74,15 @@ policy:
 ```bash
 node bin/assurance.js reduce --trace protocol/examples/empty-trace.json --json
 node bin/assurance.js reduce --trace protocol/examples/minimal-ready-trace.json --json
-npm run validate:assurance
 ```
 
 The first command returns `target-required`; the second returns
-`ready-for-human` for a complete synthetic trace; the suite then runs the reusable
-black-box conformance suite against the reference process and verifies that a
-deliberately bad always-ready implementation and an incomplete/forged-result
-implementation both fail mandatory cases. This proves
-declared protocol behavior only. It does not prove lower drift or lower review
-cost in real projects; that question is [pre-registered, not answered](protocol/EXPERIMENT.md).
+`ready-for-human` for a complete synthetic trace. The static conformance catalog
+remains under `protocol/conformance/` for external evaluation, but SteadySpec no
+longer ships its development runner or negative-control fixtures. The examples
+demonstrate declared runtime behavior only. They do not prove lower drift or
+lower review cost in real projects; that question is
+[pre-registered, not answered](protocol/EXPERIMENT.md).
 
 For ordinary software work, start with the five-verb skill pack below. Adopt the
 assurance layer only when the cost of an overstated closure claim justifies it.
@@ -461,8 +460,9 @@ signal.
 ## Quick start
 
 See [QUICKSTART.md](QUICKSTART.md) for the complete source-only installation,
-verification, agent handoff, and manual cleanup contract. v0.7.0 is not
-published to the npm registry; do not use a registry install or `npx`.
+verification, agent handoff, and manual cleanup contract. `0.8.0-dev.1` is a
+source-only real-work candidate and is not published to the npm registry; do
+not use a registry install or `npx`.
 
 ```powershell
 git clone https://github.com/BestBlade/SteadySpec.git
@@ -470,9 +470,9 @@ Set-Location SteadySpec
 git checkout <trusted-tag-or-commit>
 git remote get-url origin
 git rev-parse HEAD
-npm run validate
+npm test
 npm pack
-npm install --global .\steadyspec-0.7.0.tgz
+npm install --global .\steadyspec-0.8.0-dev.1.tgz
 
 Set-Location D:\path\to\my-project
 steadyspec init --runtime codex --substrate docs --dry-run
@@ -524,7 +524,7 @@ steadyspec/
     schemas/                 # strict trace/result JSON schemas
     conformance/             # static black-box cases
     examples/                # empty and complete synthetic traces
-  .github/workflows/ci.yml  # Windows/Linux source validation
+  .github/workflows/ci.yml  # Windows/Linux retained-runtime and package smoke
   recipes/
     software-sdd.md     # map the method to software SDD
     research-paper.md   # non-software transfer example
@@ -548,16 +548,14 @@ steadyspec/
     assurance.js        # v0.7 reference reducer/fingerprint/projection process
     cross-review.js     # v0.5 Level 1 cross-agent review runner
     closure.js          # v0.6 closure state machine and evidence binding
+    grounding.js        # Grounding Contract lock/checkpoint/reconciliation runtime
     human-decision-transaction.js  # fail-closed human decision writes
     cross-review-hook.js  # optional cross-review hook integration
     docs-check.js       # deterministic docs substrate checker
-    validate.js         # internal package validator
-  tests/
-    assurance-conformance.js  # reusable process-level conformance runner
-    portability-fixtures.js  # CRLF, realpath, alias, and escape regressions
   release-evidence/
     v0.6.1/             # public candidate evidence and machine-readable state
     v0.7.0/             # public protocol-candidate evidence and residual unknowns
+    v0.8.0/             # bounded development summary; evidence gate remains open
   docs/
     product-contract-history/  # recoverable superseded contracts and coverage maps
     experiments/               # product experiment designs; no implied preregistration or result
@@ -566,9 +564,11 @@ steadyspec/
   package.json
 ```
 
-The source-repo validator ignores root-local agent workspace directories such as
-`.agents/`, `.codex/`, `.claude/`, and `.steadyspec/`. They may exist in a
-developer checkout, but they are not package payload.
+The package allowlist contains product/runtime surfaces, portable guidance,
+contract history, and bounded release summaries. Development tests, incident
+transcripts, replay scorers/raw runs, and internal package validators are
+intentionally absent rather than moved to another shipped directory. `npm test`
+is now a direct CLI smoke only; it is not semantic or acceptance evidence.
 
 ## Drift covered
 
@@ -595,7 +595,7 @@ SteadySpec is compatible with general skill packs (TDD, diagnosis, review, produ
 ## Upgrade and removal
 
 SteadySpec is source-distributed. To upgrade, check out a new trusted tag or
-commit, re-run validation, build a local tarball, and preview project changes
+commit, run the direct CLI smoke, build a local tarball, and preview project changes
 with `init --force --dry-run` before confirming replacement. There is no
 top-level `update` or project-level `uninstall` command. See
 [QUICKSTART.md](QUICKSTART.md); local global-package removal remains
@@ -603,8 +603,9 @@ top-level `update` or project-level `uninstall` command. See
 
 ## Stability
 
-v0.7.0 remains pre-1.0. The assurance protocol, schemas, conformance catalog,
-and reference process are explicitly experimental. They may change
+`0.8.0-dev.1` remains a pre-1.0 development candidate. Grounding v3, the
+assurance protocol, schemas, conformance catalog, and reference process remain
+bounded or experimental. They may change
 incompatibly before 1.0; a semantic change must use a new `protocolVersion` and
 be recorded in [CHANGELOG.md](CHANGELOG.md). The following current normative,
 compatibility-protected software surfaces remain stable unless an explicit
@@ -638,6 +639,7 @@ If you are evaluating the assurance protocol candidate:
 3. [protocol/conformance/cases.jsonl](protocol/conformance/cases.jsonl) — static black-box cases
 4. [protocol/EXPERIMENT.md](protocol/EXPERIMENT.md) — preregistered value test; no result yet
 5. [release-evidence/v0.7.0/](release-evidence/v0.7.0/README.md) — reproducible candidate evidence and remaining limits
+6. [release-evidence/v0.8.0/](release-evidence/v0.8.0/README.md) — dev0.8 mechanism evidence, failed replay, and open field-test boundary
 
 If you are an agent inheriting a project with SteadySpec installed:
 

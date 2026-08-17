@@ -15,7 +15,8 @@ export const meta = {
   description: 'SteadySpec propose verb as deterministic workflow — context archaeology → grill → debate (conditional) → proposal artifact with schema-validated gates',
   phases: [
     { title: 'Gather', detail: 'Read substrate state, detect change number, fetch project history' },
-    { title: 'Archaeology', detail: 'Recover confirmed context when history is unclear' },
+    { title: 'Archaeology', detail: 'Recover confirmed history when rationale is unclear' },
+    { title: 'Grounding', detail: 'Bind the current path, compatibility, falsifier, and novelty burden to source observations' },
     { title: 'Grill', detail: 'Harden the decision tree one question at a time' },
     { title: 'Debate', detail: 'Proposer vs Challenger with blind-spot check' },
     { title: 'Proposal', detail: 'Write proposal artifact with validated fields' },
@@ -76,6 +77,90 @@ const ARCHAEOLOGY_SCHEMA = {
     constraints: { type: 'array', items: { type: 'string' } },
   },
   required: ['confirmedFacts', 'unknowns', 'constraints'],
+}
+
+const GOVERNANCE_SCHEMA = {
+  type: 'object',
+  properties: {
+    level: { type: 'string', enum: ['level-0', 'level-1', 'level-2', 'level-3'] },
+    workClass: {
+      type: 'string',
+      enum: ['level-0', 'level-1', 'full-governed-existing-system', 'full-governed-greenfield', 'full-governed-non-code'],
+    },
+    basis: { type: 'string' },
+  },
+  required: ['level', 'workClass', 'basis'],
+}
+
+const OBSERVATION_REF_SCHEMA = { type: 'array', minItems: 1, items: { type: 'string' } }
+
+const GROUNDING_SCHEMA = {
+  type: 'object',
+  properties: {
+    workClass: {
+      type: 'string',
+      enum: ['full-governed-existing-system', 'full-governed-greenfield', 'full-governed-non-code'],
+    },
+    affectedBehavior: { type: 'string', minLength: 1 },
+    initialEditSurface: { type: 'string', minLength: 1 },
+    boundedSourceScope: { type: 'string', minLength: 1 },
+    observations: {
+      type: 'array', minItems: 1,
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          claim: { type: 'string' },
+          sourceLocator: { type: 'string' },
+          sha256: { type: 'string' },
+          observation: { type: 'string' },
+        },
+        required: ['id', 'claim', 'sourceLocator', 'sha256', 'observation'],
+      },
+    },
+    commitmentGate: {
+      type: 'object',
+      properties: {
+        candidateResponsibility: { type: 'string' },
+        strongestCompetingResponsibility: { type: 'string' },
+        repositoryProbe: { type: 'string' },
+        observationIds: OBSERVATION_REF_SCHEMA,
+        outcome: { type: 'string', enum: ['retained', 'revised', 'rejected'] },
+        unresolvedRepositoryFacts: { type: 'string' },
+        decision: { type: 'string', enum: ['proceed', 'blocked'] },
+      },
+      required: ['candidateResponsibility', 'strongestCompetingResponsibility', 'repositoryProbe', 'observationIds', 'outcome', 'unresolvedRepositoryFacts', 'decision'],
+    },
+    dependencyClaims: {
+      type: 'array', minItems: 1,
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          consumer: { type: 'string' },
+          provider: { type: 'string' },
+          observationIds: OBSERVATION_REF_SCHEMA,
+        },
+        required: ['id', 'consumer', 'provider', 'observationIds'],
+      },
+    },
+    humanEscalations: {
+      type: 'array', minItems: 1,
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          decisionClass: { type: 'string', enum: ['none', 'product', 'domain', 'risk', 'authority'] },
+          repositoryWorkCompleted: { type: 'string' },
+          whyRepositoryCannotDecide: { type: 'string' },
+          decisionNeeded: { type: 'string' },
+          status: { type: 'string', enum: ['resolved', 'needs-human'] },
+        },
+        required: ['id', 'decisionClass', 'repositoryWorkCompleted', 'whyRepositoryCannotDecide', 'decisionNeeded', 'status'],
+      },
+    },
+  },
+  required: ['workClass', 'affectedBehavior', 'initialEditSurface', 'boundedSourceScope', 'observations', 'commitmentGate', 'dependencyClaims', 'humanEscalations'],
 }
 
 const GRILL_QUESTION_SCHEMA = {
@@ -228,6 +313,18 @@ const PROPOSAL_SCHEMA = {
       },
       required: ['authorizedOutcome', 'hardConstraints', 'challengeableAssumptions', 'proposedMeans', 'delegatedDecisions', 'challengeResolution', 'status'],
     },
+    groundingReadiness: {
+      type: 'object',
+      properties: {
+        groundingContract: { type: 'string', enum: ['grounding.md'] },
+        groundingStatus: { type: 'string', enum: ['grounded'] },
+        groundingFingerprint: { type: 'string' },
+        workClass: { type: 'string', enum: ['full-governed-existing-system', 'full-governed-greenfield', 'full-governed-non-code'] },
+        behaviorSurface: { type: 'string', minLength: 1 },
+        unresolvedGroundingCount: { type: 'number', enum: [0] },
+      },
+      required: ['groundingContract', 'groundingStatus', 'groundingFingerprint', 'workClass', 'behaviorSurface', 'unresolvedGroundingCount'],
+    },
     boundary: {
       type: 'object',
       properties: {
@@ -291,7 +388,7 @@ const PROPOSAL_SCHEMA = {
     },
     unresolvedFields: { type: 'array', items: { type: 'string' } },
   },
-  required: ['intent', 'delegationBoundary', 'boundary', 'evidenceRequired', 'stopConditions', 'decisionLedger', 'riskRouting', 'attentionReport', 'basis'],
+  required: ['intent', 'delegationBoundary', 'groundingReadiness', 'boundary', 'evidenceRequired', 'stopConditions', 'decisionLedger', 'riskRouting', 'attentionReport', 'basis'],
 }
 
 // BEGIN DELEGATION GATE PURE
@@ -321,7 +418,7 @@ function concreteAuthorityRef(value) {
 }
 
 function docsProposalSchemaPrefix(substrate) {
-  return substrate === "docs" ? "schemaVersion: 1\n\n" : ""
+  return substrate === "docs" ? "schemaVersion: 2\n\n" : ""
 }
 
 function canonicalActiveChangePath(value) {
@@ -520,6 +617,40 @@ async function runDelegationArtifactCheck(changeRoot, artifactPhase, workflowPha
   return { ok: errors.length === 0, errors, report, observationBoundary: 'model-independent-process-readback-observed-by-agent-not-host-attestation' }
 }
 // END DELEGATION ARTIFACT CHECK
+
+// BEGIN GROUNDING PREPARE OBSERVATION
+async function runGroundingPrepare(changeRoot, workflowPhase) {
+  // Exact CLI shape: steadyspec grounding prepare --change <path> --phase proposal --json
+  const argv = ['steadyspec', 'grounding', 'prepare', '--change', changeRoot, '--phase', 'proposal', '--json']
+  const expectedChangePath = String(changeRoot || '').replace(/\\/g, '/').replace(/^\.\//, '')
+  const observation = await agent(
+    `Execute exactly one SteadySpec process without a shell. It validates grounding.md and atomically writes grounding-lock.json only on success.\n\nEXACT ARGV JSON:\n${JSON.stringify(argv)}\n\nDo not edit artifacts and do not run any other command. Return exact argv, exit code, stdout, stderr, and extraCommands=true if anything else ran.`,
+    { label: 'grounding-prepare-proposal', phase: workflowPhase, schema: DELEGATION_CHECK_OBSERVATION_SCHEMA },
+  )
+  const errors = []
+  if (!observation || JSON.stringify(observation.executedArgv) !== JSON.stringify(argv)) errors.push('grounding-prepare-argv-mismatch')
+  if (observation?.extraCommands !== false) errors.push('grounding-prepare-extra-command')
+  if (String(observation?.stderr || '').trim()) errors.push('grounding-prepare-stderr-not-empty')
+  let report = null
+  try { report = JSON.parse(observation?.stdout || '') } catch (error) { errors.push('grounding-prepare-json-invalid') }
+  if (observation?.exitCode !== 0 || report?.ok !== true || report?.wrote !== true) errors.push('grounding-prepare-not-ready')
+  if (report?.phase !== 'proposal') errors.push('grounding-prepare-phase-mismatch')
+  if (report?.changePath !== expectedChangePath) errors.push('grounding-prepare-change-identity-mismatch')
+  if (!Array.isArray(report?.results) || !report?.lock || typeof report.lock !== 'object') errors.push('grounding-prepare-report-shape-invalid')
+  if (!/^sha256:[a-f0-9]{64}$/.test(report?.lock?.groundingFingerprint || '')) errors.push('grounding-prepare-fingerprint-invalid')
+  if (report?.lock?.unresolvedGroundingCount !== 0) errors.push('grounding-prepare-unresolved')
+  return {
+    ok: errors.length === 0,
+    errors,
+    report,
+    groundingFingerprint: report?.lock?.groundingFingerprint || null,
+    workClass: report?.lock?.workClass || null,
+    affectedBehavior: report?.lock?.affectedBehavior || null,
+    unresolvedGroundingCount: report?.lock?.unresolvedGroundingCount,
+    observationBoundary: 'machine structure-source-freshness-and-binding-check-not-semantic-understanding-or-best-design-proof',
+  }
+}
+// END GROUNDING PREPARE OBSERVATION
 
 // BEGIN DELEGATION PATH PREFLIGHT
 async function runDelegationPathPreflight(identity, substrate, workflowPhase) {
@@ -789,6 +920,47 @@ if (history?.needsArchaeology) {
 }
 
 // ─── PHASE: Archaeology (conditional) ───
+const governance = await agent(
+  `Classify the requested work for SteadySpec governance.
+
+   Intent: ${intent}
+   Project root: ${root}
+   Related changes: ${JSON.stringify(history?.relatedChanges || [])}
+
+   Use level-0/level-1 only for genuinely light, local, reversible work that
+   does not need a governed proposal. A formal change with meaningful behavior,
+   compatibility, public/runtime interface, owner/dependency, data, migration,
+   security, or multi-layer consequences is level-2 or level-3.
+
+   For level-2/level-3 choose exactly one workClass:
+   - full-governed-existing-system when current behavior/structure exists;
+   - full-governed-greenfield when the repository has an integration boundary
+     but the proposed behavior/responsibility is absent;
+   - full-governed-non-code for consequential non-code work.
+
+   Return level, workClass, and a concrete basis.`,
+  { label: 'classify-governance', phase: 'Gather', schema: GOVERNANCE_SCHEMA },
+)
+
+if (!governance) return { error: 'governance-classification-failed', status: 'blocked' }
+const lightWork = governance.level === 'level-0' || governance.level === 'level-1'
+if (lightWork) {
+  if (governance.workClass !== governance.level) {
+    return { error: 'governance-work-class-mismatch', status: 'blocked', governance }
+  }
+  return {
+    changeId,
+    status: 'light-path',
+    governance,
+    delegationPathPreflight,
+    artifactWrites: 0,
+    recommendedNext: 'Use the Level 0-1 task-and-proof path; do not create a full Grounding Contract merely to satisfy propose.',
+  }
+}
+if (!['level-2', 'level-3'].includes(governance.level) || !String(governance.workClass).startsWith('full-governed-')) {
+  return { error: 'governance-work-class-mismatch', status: 'blocked', governance }
+}
+
 let archaeology = null
 
 if (history?.needsArchaeology) {
@@ -835,6 +1007,161 @@ ${archaeology.constraints.map(c => `- ${c}`).join('\n')}
 }
 
 // ─── PHASE: Grill ───
+phase('Grounding')
+
+const grounding = await agent(
+  `Build the pre-proposal Grounding Contract for this full-governed change.
+
+   INTENT: ${intent}
+   PROJECT ROOT: ${root}
+   ACTIVE CHANGE: ${proposalDir}
+   WORK CLASS: ${governance.workClass}
+   RELATED CHANGES: ${JSON.stringify(history?.relatedChanges || [])}
+   HISTORY CONTEXT: ${archaeology ? JSON.stringify(archaeology) : 'No additional history archaeology was required.'}
+
+   Inspect the repository with tools before returning. Do not ask the human for
+   repository-discoverable modules, owners, data paths, symbols, callers, or
+   compatibility behavior.
+
+   Requirements:
+   1. Bound the smallest affected end-to-end source scope. For existing-system
+      work inspect beyond the named file unless it is genuinely contained; in
+      that case initialEditSurface begins \`single-file-contained:\` and gives a
+      source-backed reason.
+   2. Every evidence row uses a repository-relative path, path:lines,
+      path#literal=value, or path#symbol=value locator plus the actual raw
+      SHA-256. Record a concrete claim and current observation; citation count
+      and prose length are not quality signals.
+   3. Name the candidate responsibility and its strongest competing
+      responsibility. Run a repository probe capable of moving that choice,
+      bind its evidence IDs, and record retained/revised/rejected.
+   4. Record each consequential dependency with separate consumer and provider
+      values plus evidence IDs. Do not encode direction as persuasive prose.
+   5. Inspect current compatibility behavior and existing seams when they are
+      consequential to this change, but do not manufacture a universal case
+      matrix or novelty record.
+   6. If a consequential repository fact remains unresolved, set the
+      commitment decision to blocked and name the fact. Continue repository
+      investigation; do not ask the human to supply it.
+   7. Human escalation is allowed only for a source-irreducible product,
+      domain, risk, or authority decision. Record the repository work already
+      completed, why source cannot decide, and the exact decision needed. A
+      needs-human row blocks readiness and should be surfaced as one
+      consolidated question with evidence, recommendation, and impact.
+   8. If no human decision remains, return one sentinel with id=none,
+      decisionClass=none, whyRepositoryCannotDecide=none,
+      decisionNeeded=none, and status=resolved.
+
+   This record is a bounded interpretation input, not a claim that the design
+   is best or semantically proven.`,
+  { label: 'build-grounding', phase: 'Grounding', schema: GROUNDING_SCHEMA },
+)
+
+if (!grounding) return { error: 'grounding-composition-failed', status: 'blocked', governance }
+if (grounding.workClass !== governance.workClass) {
+  return { error: 'grounding-work-class-mismatch', status: 'blocked', governance, observedWorkClass: grounding.workClass }
+}
+if (!grounding.commitmentGate || (grounding.workClass === 'full-governed-existing-system'
+    && (!Array.isArray(grounding.dependencyClaims) || grounding.dependencyClaims.length === 0))) {
+  return { error: 'grounding-hard-gate-missing', status: 'blocked', governance }
+}
+const groundingNeedsHuman = (grounding.humanEscalations || []).some(item => item.status === 'needs-human')
+if (grounding.commitmentGate.decision !== 'proceed'
+    || String(grounding.commitmentGate.unresolvedRepositoryFacts || '').trim().toLowerCase() !== 'none'
+    || groundingNeedsHuman) {
+  return {
+    error: groundingNeedsHuman ? 'grounding-human-decision-required' : 'grounding-repository-investigation-incomplete',
+    status: 'blocked',
+    governance,
+    grounding,
+    recommendedNext: groundingNeedsHuman
+      ? 'Surface one consolidated source-irreducible human decision with evidence, recommendation, and impact.'
+      : 'Continue repository investigation. Do not ask the human for the unresolved technical fact and do not write a ready proposal.',
+  }
+}
+
+const groundingCell = (value) => String(value ?? '').replaceAll('|', '&#124;').replaceAll('\r', '').replaceAll('\n', '<br>')
+const groundingRefs = (values) => (values || []).map(groundingCell).join(', ')
+const groundingTitle = groundingCell(intent).replaceAll('<br>', ' ')
+const groundingMd = `schemaVersion: 3
+groundingContractVersion: 3
+
+# Grounding Contract: ${groundingTitle}
+
+This is a bounded current-system interpretation input. It does not prove
+semantic understanding, best-design selection, human acceptance, or general
+effectiveness.
+
+## Grounding Scope
+
+| Field | Value |
+|---|---|
+| Work class | ${groundingCell(grounding.workClass)} |
+| Affected behavior | ${groundingCell(grounding.affectedBehavior)} |
+| Initial edit surface | ${groundingCell(grounding.initialEditSurface)} |
+| Bounded source scope | ${groundingCell(grounding.boundedSourceScope)} |
+| Grounding Status | grounded |
+
+## Repository Evidence
+
+| ID | Claim | Source locator | SHA-256 | Observation |
+|---|---|---|---|---|
+${grounding.observations.map(item => `| ${groundingCell(item.id)} | ${groundingCell(item.claim)} | \`${groundingCell(item.sourceLocator)}\` | \`${groundingCell(item.sha256)}\` | ${groundingCell(item.observation)} |`).join('\n')}
+
+## Commitment Gate
+
+| Field | Value |
+|---|---|
+| Candidate responsibility | ${groundingCell(grounding.commitmentGate.candidateResponsibility)} |
+| Strongest competing responsibility | ${groundingCell(grounding.commitmentGate.strongestCompetingResponsibility)} |
+| Repository probe | ${groundingCell(grounding.commitmentGate.repositoryProbe)} |
+| Observation IDs | ${groundingRefs(grounding.commitmentGate.observationIds)} |
+| Outcome | ${groundingCell(grounding.commitmentGate.outcome)} |
+| Unresolved repository facts | ${groundingCell(grounding.commitmentGate.unresolvedRepositoryFacts)} |
+| Decision | ${groundingCell(grounding.commitmentGate.decision)} |
+
+## Dependency Claims
+
+| ID | Consumer | Provider | Observation IDs |
+|---|---|---|---|
+${grounding.dependencyClaims.map(item => `| ${groundingCell(item.id)} | ${groundingCell(item.consumer)} | ${groundingCell(item.provider)} | ${groundingRefs(item.observationIds)} |`).join('\n')}
+
+## Human Escalation
+
+| ID | Class | Repository work completed | Why repository cannot decide | Decision needed | Status |
+|---|---|---|---|---|---|
+${grounding.humanEscalations.map(item => `| ${groundingCell(item.id)} | ${groundingCell(item.decisionClass)} | ${groundingCell(item.repositoryWorkCompleted)} | ${groundingCell(item.whyRepositoryCannotDecide)} | ${groundingCell(item.decisionNeeded)} | ${groundingCell(item.status)} |`).join('\n')}
+`
+
+await agent(
+  `Write the following grounding.md content to ${proposalDir}/grounding.md using the Write tool. Create the directory if needed. Do not modify the content.\n\n${groundingMd}`,
+  { label: 'write-grounding', phase: 'Grounding' },
+)
+log(`grounding.md written to ${proposalDir}/grounding.md`)
+
+const groundingPrepare = await runGroundingPrepare(proposalDir, 'Grounding')
+if (!groundingPrepare.ok) {
+  return {
+    error: 'grounding-prepare-failed',
+    status: 'blocked',
+    groundingPath: `${proposalDir}/grounding.md`,
+    groundingPrepare,
+    recommendedNext: 'Correct source resolution, commitment, dependency, unresolved-repository-fact, or human-escalation state; then re-run propose. Do not write a ready proposal.',
+  }
+}
+if (groundingPrepare.workClass !== governance.workClass || groundingPrepare.affectedBehavior !== grounding.affectedBehavior) {
+  return { error: 'grounding-prepare-readback-mismatch', status: 'blocked', governance, groundingPrepare }
+}
+
+const groundingReadiness = {
+  groundingContract: 'grounding.md',
+  groundingStatus: 'grounded',
+  groundingFingerprint: groundingPrepare.groundingFingerprint,
+  workClass: groundingPrepare.workClass,
+  behaviorSurface: grounding.affectedBehavior,
+  unresolvedGroundingCount: groundingPrepare.unresolvedGroundingCount,
+}
+
 phase('Grill')
 
 // Build context for grill
@@ -842,6 +1169,12 @@ const grillContext = {
   intent,
   constraints: archaeology?.constraints || [],
   unknowns: archaeology?.unknowns || [],
+  grounding: {
+    affectedBehavior: grounding.affectedBehavior,
+    commitmentGate: grounding.commitmentGate,
+    dependencyClaims: grounding.dependencyClaims,
+    humanEscalations: grounding.humanEscalations,
+  },
   relatedChanges: inheritsFrom,
   substrate,
 }
@@ -854,6 +1187,7 @@ const seedQuestions = await agent(
    INTENT: "${intent}"
    CONSTRAINTS: ${JSON.stringify(grillContext.constraints)}
    UNKNOWNS: ${JSON.stringify(grillContext.unknowns)}
+   GROUNDING: ${JSON.stringify(grillContext.grounding)}
    RELATED CHANGES: ${JSON.stringify(inheritsFrom)}
    SUBSTRATE: ${substrate}
 
@@ -1416,6 +1750,12 @@ const proposal = await agent(
    === ARCHAEOLOGY ===
    ${archaeology ? `Confirmed: ${JSON.stringify(archaeology.confirmedFacts)}. Unknowns: ${JSON.stringify(archaeology.unknowns)}. Constraints: ${JSON.stringify(archaeology.constraints)}` : 'Not run.'}
 
+   === GROUNDING READINESS (machine readback; copy exactly) ===
+   ${JSON.stringify(groundingReadiness)}
+   Commitment gate: ${JSON.stringify(grounding.commitmentGate)}
+   Dependency claims: ${JSON.stringify(grounding.dependencyClaims)}
+   Human escalation: ${JSON.stringify(grounding.humanEscalations)}
+
    === PRIOR CHANGES ===
    Inherits from: ${JSON.stringify(inheritsFrom)}
 
@@ -1444,6 +1784,10 @@ const proposal = await agent(
    9. **Attention report** - must-read, needs-glance, and collapsed ledger
    10. **Basis** — grill ran? debate ran? findings file path (if run)
    11. **Inherits-from** — prior change IDs that influenced this proposal
+
+   Include **Grounding Readiness** as a distinct proposal section. Copy the
+   machine-readback object exactly; do not synthesize or alter its contract
+   path, fingerprint, work class, behavior surface, status, or unresolved count.
 
    CRITICAL RULES:
    - Do NOT invent decisions that grill/debate/user did not justify.
@@ -1476,6 +1820,21 @@ if (delegationErrors.length > 0) {
     status: 'blocked',
     delegationErrors,
     recommendedNext: 'Correct the incomplete or self-authorizing delegation record. Human-owned outcome/constraint changes require a concrete human-decision or prior-delegation reference.',
+  }
+}
+
+const groundingReadbackErrors = []
+for (const field of ['groundingContract', 'groundingStatus', 'groundingFingerprint', 'workClass', 'behaviorSurface', 'unresolvedGroundingCount']) {
+  if (proposal.groundingReadiness?.[field] !== groundingReadiness[field]) groundingReadbackErrors.push(`grounding-readiness-${field}-mismatch`)
+}
+if (groundingReadbackErrors.length > 0) {
+  return {
+    error: 'grounding-readiness-composition-mismatch',
+    status: 'blocked',
+    groundingReadbackErrors,
+    expectedGroundingReadiness: groundingReadiness,
+    observedGroundingReadiness: proposal.groundingReadiness || null,
+    recommendedNext: 'Recompose the proposal from the exact grounding prepare readback; do not alter or invent the binding.',
   }
 }
 
@@ -1513,6 +1872,21 @@ ${(proposal.delegationBoundary.challengeResolution || []).length > 0
 
 Authority Ref uses change-relative \`path.md#markdown-heading-anchor\`. It records
 structural lineage, not actor authentication or semantic correctness.
+
+## Grounding Readiness
+
+| Field | Value |
+|-------|-------|
+| Grounding Contract | \`${proposalTableValue(proposal.groundingReadiness.groundingContract, 'grounding.md')}\` |
+| Grounding Status | ${proposal.groundingReadiness.groundingStatus} |
+| Grounding fingerprint | ${proposal.groundingReadiness.groundingFingerprint} |
+| Work class | ${proposal.groundingReadiness.workClass} |
+| Behavior surface | ${proposalTableValue(proposal.groundingReadiness.behaviorSurface, 'unresolved')} |
+| Unresolved grounding count | ${proposal.groundingReadiness.unresolvedGroundingCount} |
+
+This binding proves declared structure, source resolution/freshness, and
+artifact identity only. It does not prove semantic understanding, best-design
+selection, human acceptance, or real-world effectiveness.
 
 ## Boundary
 
@@ -1758,6 +2132,19 @@ return {
   decisionLedger: proposal.decisionLedger || [],
   riskRouting: proposal.riskRouting || null,
   attentionReport: proposal.attentionReport || null,
+  governance,
+  grounding: {
+    path: `${proposalDir}/grounding.md`,
+    workClass: groundingReadiness.workClass,
+    affectedBehavior: groundingReadiness.behaviorSurface,
+    observationCount: grounding.observations.length,
+    commitmentOutcome: grounding.commitmentGate.outcome,
+    dependencyCount: grounding.dependencyClaims.length,
+    humanEscalationCount: grounding.humanEscalations.filter(item => item.decisionClass !== 'none').length,
+    unresolvedGroundingCount: groundingReadiness.unresolvedGroundingCount,
+    fingerprint: groundingReadiness.groundingFingerprint,
+    coverageLimit: groundingPrepare.observationBoundary,
+  },
   basis: {
     grillRan: proposal.basis.grillRan,
     debateRan: proposal.basis.debateRan,
@@ -1765,6 +2152,7 @@ return {
     archaeologyRan: proposal.basis.archaeologyRan || false,
   },
   delegationPathPreflight,
+  groundingPrepare,
   inheritsFrom: proposal.inheritsFrom || [],
   unresolvedFields: proposal.unresolvedFields || [],
   delegationArtifactCheck,

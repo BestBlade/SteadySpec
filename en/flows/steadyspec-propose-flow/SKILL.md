@@ -23,7 +23,9 @@ One of SteadySpec's five outward verbs: explore -> propose -> apply -> verify ->
 3. The next change number for the substrate (NNN), and the slug derived from the intent.
 4. Project history relevant to the intent: prior changes mentioning related code areas, modules, or keywords. Read substrate's archive index, not the full archive.
 5. Existing responsibility records for related changes: decision ledger entries, accepted debt, fallback, and high-risk decisions that may constrain this proposal.
-6. If the intent mentions code areas with potentially unclear history, the situation calls for context-archaeology - surface this and let the agent reach for that primitive based on its description.
+6. Classify governance/work class. Level 0-1 retains the light task-and-proof
+   path. Every Level 2-3 proposal runs the Grounding phase; unclear history is
+   only one optional part of that repository reading.
 
 Once the substrate, change ID, code-derived base, and active root are known,
 run `steadyspec delegation-path-check --change-id <id> --substrate
@@ -32,6 +34,40 @@ run `steadyspec delegation-path-check --change-id <id> --substrate
 or `proposal.md`. Non-zero, identity drift, or any linked/junction component
 blocks all proposal artifact writes. This is model-independent path readback at
 check time, not protection from a hostile host or a post-check filesystem race.
+
+## Grounding phase
+
+After the path preflight and before a full-governed proposal can make proposed
+means ready:
+
+1. Inspect the smallest affected end-to-end source scope, not only the file
+   named in the request. For a truly contained change, record
+   `single-file-contained: <source-backed reason>`.
+2. Create the compact Grounding Contract v3 with repository-relative source
+   locators and raw SHA-256 digests. Source count, prose length, and exact
+   technical vocabulary are not quality signals.
+3. Name the candidate responsibility and its strongest source-backed
+   competitor. Run a repository probe capable of moving that choice and record
+   `retained`, `revised`, or `rejected`.
+4. Record each consequential dependency with separate `Consumer` and
+   `Provider` fields plus source IDs. Inspect compatibility and existing seams
+   when consequential, without manufacturing universal matrices or ledgers.
+5. If a consequential repository fact is unresolved, continue investigating
+   or record `blocked`; do not ask the human to supply it and do not implement.
+6. Escalate only a source-irreducible `product`, `domain`, `risk`, or
+   `authority` decision. Record what was searched and why source cannot decide.
+   Keep readiness blocked and ask one consolidated question with evidence,
+   recommendation, and impact.
+7. Run exactly `steadyspec grounding prepare --change
+   <repo-relative-change-path> --phase proposal --json`. Non-zero blocks ready
+   status. Bind its fingerprint and zero unresolved count into proposal
+   `## Grounding Readiness`.
+
+The checker establishes declared structure, source resolution/freshness, and
+binding. It does not establish semantic understanding, best-design selection,
+human acceptance, or real-world effectiveness. See
+`../../primitives/steadyspec-propose/references/grounding-examples.md` for
+existing-system and greenfield shapes.
 
 ## Hardening the intent
 
@@ -95,7 +131,9 @@ On auto / step-through:
    own words); the delegation boundary and challenge resolution; the boundary
    (in scope / out of scope as separate lists); non-goals; evidence required
    for completion; stop conditions (what would pause apply and require updating
-   intent); decision ledger; risk routing summary; and attention report.
+   intent); decision ledger; risk routing summary; attention report; and, for
+   full-governed work, Grounding Readiness bound to `grounding.md` and its
+   machine lock.
 2. Link basis: reference the grill outputs and debate findings (if any) by file path. Do not inline them.
 3. If capability lane triggered, add or link the direction map, selection findings, evidence contract, and `## Mainline Decision` section when the default path matters. Parked directions remain parked; rejected directions need a reason; unresolved evidence remains visible.
 4. Add inherits-from: list prior change IDs that influenced this proposal (from step 4 of "Inputs to gather"). If none, omit.
@@ -114,6 +152,7 @@ The verb's report contains:
 
 - **Artifact location** (full path to proposal.md and any sibling artifacts created)
 - **Delegation path preflight** (`steadyspec delegation-path-check`) result from before the first artifact write
+- **Grounding** (`grounding.md` path, work class, affected behavior, commitment outcome, dependency count, human-escalation count, unresolved count, and fingerprint)
 - **Docs check** (`steadyspec check --phase proposal`) result when substrate is docs mode
 - **Delegation artifact check** (`steadyspec delegation-check --phase proposal`) result on every substrate
 - **Intent** (the hardened one-line statement)
@@ -142,3 +181,9 @@ The verb's report contains:
   layers, challenge them, and record who resolved each consequential challenge.
 - **FM-capability-lane-on-trivial-work:** optional lane artifacts on routine cleanup are drift toward ceremony. Do not create them unless a trigger is present.
 - **FM-same-model-as-independent-validation:** debate can sharpen the choice, but it must not be described as independent validation when the same agent/model supplied the scrutiny.
+- **FM-named-file-as-system:** reading the requested file without investigating the relevant responsibility and dependencies is not grounding.
+- **FM-grounding-as-citation-volume:** many sources or a long packet do not substitute for a repository probe capable of moving responsibility.
+- **FM-downstream-challenge-as-responsibility-proof:** a behavior-only falsifier does not challenge the proposed owner or shared responsibility path.
+- **FM-ambiguous-dependency-direction:** narrative direction does not replace separate observed Consumer and Provider values.
+- **FM-human-as-code-context-provider:** do not ask the human to supply repository-discoverable modules, owners, or data paths.
+- **FM-repository-fact-as-human-question:** do not make a full-governed proposal ready or ask the user while a consequential repository fact remains unresolved.

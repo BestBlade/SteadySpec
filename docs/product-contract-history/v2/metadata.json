@@ -1,0 +1,16 @@
+{
+  "contractVersion": 2,
+  "status": "superseded-product-contract",
+  "sourceCommit": "055ae23039ffa649f1cacbed49d73744a076244d",
+  "englishPath": "PRODUCT.md",
+  "englishNormalizedSha256": "c071a8e41f0d3dec756e071b9a3f539e7eb6cff0841578e1fdeacd571477a9f2",
+  "chinesePath": "zh/PRODUCT.md",
+  "chineseNormalizedSha256": "80abacd23a1586c27c010a72e9f7166ad2ad8ebd06c9ad8a08851d103a7a0bb8",
+  "supersededBy": 3,
+  "reason": "add-grounding-before-commitment-to-full-governed-readiness",
+  "previousContract": {
+    "contractVersion": 1,
+    "metadataPath": "../v1/metadata.json",
+    "migrationPath": "../v1/migration-to-v2.md"
+  }
+}

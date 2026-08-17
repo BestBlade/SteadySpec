@@ -85,6 +85,14 @@ CRLF/路径 portability，拆出可观察验证 suite，增加 Windows/Linux CI�
 这里记录的是发布前候选快照。当前 tag、GitHub Release 和远端 CI 状态属于
 外部证据，必须按精确远端 SHA 查询；这份历史快照本身不构成发布声明。
 
+## v0.8.0-dev.1（仅源码的真实工作候选）
+
+dev0.8 在完整治理的既有系统路径中加入紧凑的 Grounding Contract v3，并保持
+Level 0-1 轻量。当前源码候选使用 `0.8.0-dev.1` 身份，使真实工作安装可以绑定
+到一个精确 package 和 commit。这个版本身份不会修复失败的 013 回放，也不代表
+Controller 回放、盲测、因果预防、语义正确或稳定发布已经成立。有边界的机制与
+失败证据见 [`release-evidence/v0.8.0/`](../release-evidence/v0.8.0/README.md)。
+
 ## v0.7.0（实验性 Assurance Protocol Candidate）
 
 v0.7 在五动词规范生命周期下面增加模型与角色无关的 assurance protocol

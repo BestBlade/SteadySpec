@@ -87,6 +87,16 @@ This section records the pre-release candidate capture. Current tag, GitHub
 Release, and remote CI status are external evidence and must be checked against
 the exact remote SHA; this historical capture is not itself a release claim.
 
+## v0.8.0-dev.1 (source-only real-work candidate)
+
+dev0.8 adds compact Grounding Contract v3 to the full-governed existing-system
+path and keeps Level 0-1 light. The current source candidate is identified as
+`0.8.0-dev.1` so a real-work installation can be tied to one exact package and
+commit. This version identity does not repair the failed 013 replay or establish
+the controller replay, blind pilot, causal prevention, semantic correctness, or
+stable release. Bounded mechanism and failure evidence is recorded in
+[`release-evidence/v0.8.0/`](release-evidence/v0.8.0/README.md).
+
 ## v0.7.0 (experimental assurance protocol candidate)
 
 v0.7 adds a model- and role-independent assurance protocol candidate as
