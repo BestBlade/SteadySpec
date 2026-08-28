@@ -91,6 +91,23 @@ bounded dogfood evidence.
 
 The reference skill pack (`/steadyspec:explore` / `:propose` / `:apply` / `:verify` / `:archive`) wraps a spec workflow with closed-loop orchestration: explore routes attention to active risk, propose records a decision ledger and risk routing, apply executes slice-by-slice with proof-linked decisions and explicit re-slice events, verify runs a trust checkpoint before archive or handoff, and archive runs review + doc-sync + confirmed_by + durable truth gates before writing. It coexists with OpenSpec, plain docs, or issue trackers. The method is substrate-aware: OpenSpec owns its own schema, docs mode can use SteadySpec's native structural contract/checker, and issue trackers remain experimental.
 
+## v0.9 Candidate recovery without Goal cancellation
+
+Apply now binds exact declared implementation-path bytes before RED and closes a
+slice as RED -> GREEN -> CLEAN. A directional failure invalidates that Candidate,
+restores its pre-slice bytes when the recovery boundary is safe, and continues
+the same delegated goal with a distinct strategy. A plain apply delegation
+defaults to sticky `auto`; ordinary repository investigation, proof repair, and
+safe recovery do not prompt the user again. Machine reports make the boundary
+explicit through `attentionRequired` and `continuationOwner`.
+
+The ignored recovery carrier is `.steadyspec/runtime/candidate-recovery/` and is
+shared by light Apply, Grounding, and Closure. It preserves pre-existing dirty
+bytes and candidate-created-file absence, but it does not undo external side
+effects or prove semantics. Human attention remains mandatory for outcome or
+hard-constraint changes, authority, irreversible effects, and unsafe bytes that
+cannot be distinguished without risking unrelated work.
+
 ## v0.6 Attention-Preserving Closure
 
 This is an optional support engine beneath the canonical `verify` verb. Its old
@@ -98,10 +115,11 @@ v0.6 state format has a lossy compatibility projection into the experimental
 v0.7 protocol, but the closure product and five-flow lifecycle are not legacy.
 
 v0.6 adds an optional closure support engine under `verify`; the outward product
-still has exactly five governed verbs. Closure coordinates a fingerprint-bound
-Builder -> proof -> Evaluator loop after a fresh read-only Critic has identified
-gaps. Its purpose is to automate low-risk repair and re-check turns without
-silently changing intent, evidence expectations, or decision ownership.
+still has exactly five governed verbs. Closure coordinates one
+fingerprint-bound Candidate through fresh read-only Critic, at most one declared
+Builder repair, configured proof, and fresh Evaluator. It reduces one mechanical
+repair/re-check turn without acquiring authority to keep a failed Candidate
+alive.
 
 Enable it explicitly during project installation:
 
@@ -113,12 +131,16 @@ This writes `.steadyspec/closure.json` as an intentionally incomplete review
 template. The operator must define proof policies and each change must provide
 the referenced `acceptance-profile.json`; generated templates contain no
 inferred proof commands. `manual` records each transition without auto-routing.
-`auto` may route only declared, mechanically bounded Builder slices. It stops
-for scope expansion, requirement reduction, changed proof strategy, user-visible
-or high-risk semantics, missing evidence, environment failure, recurrence,
-no-progress, maximum-cycle or wall-clock limits, and residual human decisions.
+`auto` may route only the first declared, mechanically bounded Builder slice. A
+subsequent proof failure, Evaluator `fix-required`, candidate-byte change, or
+undeclared/protected Builder path enters `candidate-invalidated`. Closure cannot
+approve that delta or open another repair cycle. Verify runs exact Agent-owned
+byte restoration and an atomic lineage reset when safe; an unchanged target may
+then be reused for a fresh Candidate. Scope expansion, requirement reduction, proof-strategy change,
+user-visible/high-risk semantics, missing evidence, environment failure,
+wall-clock limits, and residual human decisions also stop automation.
 
-The cycle binds the original intent files, acceptance profile, proof-policy
+The Candidate record binds the original intent files, acceptance profile, proof-policy
 identity, exact candidate bytes, and proof evidence. A Critic emits stable
 finding IDs; Builder-before declares paths, authority IDs, proof policies, and a
 completion token; proofs run only operator-configured executable/argv policies;
@@ -139,12 +161,15 @@ import only that directory with `--import-evaluator <run-dir>`. The intervening
 `evaluator-running` state rejects duplicate starts. If transport is interrupted,
 the operator inspects the recorded run and either imports it or explicitly uses
 `--decide reopen|abandon --reason <text>`; the agent cannot silently retry it.
+`reopen` returns only to `evaluator-required` with the same Candidate and proof
+evidence. It does not rerun Critic or grant another Builder repair.
 
 ```bash
 steadyspec closure --change <change-id-or-path> --validate-config --json
 steadyspec closure --change <change-id-or-path> --prepare --json
 steadyspec closure --change <change-id-or-path> --evaluator-start <record.json> --json
 steadyspec closure --change <change-id-or-path> --import-evaluator <run-dir> --json
+steadyspec closure --change <change-id-or-path> --restore-invalidated --reason <agent-recovery-reason> --json
 steadyspec closure --change <change-id-or-path> --status --json
 steadyspec closure --change <change-id-or-path> --check --json
 ```
@@ -156,8 +181,9 @@ truth, correctness outside observed evidence, merge authority, or release
 authority. Non-ready states block an archive recommendation without erasing
 partial progress. Corrupt primary state may be inspected through
 `--recover-previous --reason <text>` only when a separately validated previous
-state exists; terminal reset/abandon and approve/reject/reopen decisions preserve
-lineage and require an explicit reason.
+state exists. Reset/abandon, exact environment resume, and reopening an
+interrupted Evaluator invocation preserve lineage and require an explicit
+reason. Reopen is not available for an invalidated Candidate.
 
 The shipped boundary remains Windows single-user. There is no Builder OS
 sandbox, no general proof side-effect isolation, no POSIX/team support claim,
@@ -173,7 +199,10 @@ v0.3 makes responsibility explicit. Meaningful decisions are recorded in a decis
 
 v0.4 adds two guarded extensions. First, docs mode is now contract-backed for SteadySpec's own artifacts: `init` installs a native docs contract and templates, and `steadyspec check` rejects missing anchors, incomplete evidence fields, invalid trust checkpoint shape, and archive claims that turn fallback or debt into proof. Second, high-uncertainty work may use an optional capability lane inside the same five verbs: direction forks can be mapped, mainline choices can be pressure-tested, evidence contracts can bind claims to proof, and archive can preserve promoted, parked, and rejected directions.
 
-The capability lane is not autonomy and not a sixth verb. High-risk direction, public surface, data, security, and mainline decisions remain user-owned or user-visible through the responsibility model.
+The capability lane is not a sixth verb. High-risk direction, public surface,
+data, security, and mainline decisions remain must-read; explicitly delegated,
+reversible choices may be Agent-owned, while outcome/constraint authority,
+irreversible risk, and final acceptance remain human-owned.
 
 ## Docs substrate check
 
@@ -460,8 +489,8 @@ signal.
 ## Quick start
 
 See [QUICKSTART.md](QUICKSTART.md) for the complete source-only installation,
-verification, agent handoff, and manual cleanup contract. `0.8.0-dev.1` is a
-source-only real-work candidate and is not published to the npm registry; do
+verification, agent handoff, and manual cleanup contract. `0.9.0` is a
+source-only pre-1.0 release and is not published to the npm registry; do
 not use a registry install or `npx`.
 
 ```powershell
@@ -472,7 +501,7 @@ git remote get-url origin
 git rev-parse HEAD
 npm test
 npm pack
-npm install --global .\steadyspec-0.8.0-dev.1.tgz
+npm install --global .\steadyspec-0.9.0.tgz
 
 Set-Location D:\path\to\my-project
 steadyspec init --runtime codex --substrate docs --dry-run
@@ -501,7 +530,7 @@ The reference skill pack is alpha. Full matrix in [SCOPE.md](SCOPE.md).
 - **Independent assurance process:** `assurance` implements the experimental
   protocol candidate. It can be evaluated without installing or invoking the
   five software verbs.
-- **Lifecycle support CLI:** `init`, docs `check`, `cross-review`, `closure`,
+- **Lifecycle support CLI:** `init`, docs `check`, `candidate`, `cross-review`, `closure`,
   and `hooks` support the five governed verbs. They are not additional
   methodology verbs. There is no top-level `update`, project-level `uninstall`,
   or general `status`; removal is manual plus `npm uninstall -g` for a local
@@ -549,6 +578,8 @@ steadyspec/
     cross-review.js     # v0.5 Level 1 cross-agent review runner
     closure.js          # v0.6 closure state machine and evidence binding
     grounding.js        # Grounding Contract lock/checkpoint/reconciliation runtime
+    candidate.js        # v0.9 declared-path Candidate transaction
+    candidate-recovery.js # shared exact-byte snapshot and safe restore
     human-decision-transaction.js  # fail-closed human decision writes
     cross-review-hook.js  # optional cross-review hook integration
     docs-check.js       # deterministic docs substrate checker
@@ -603,7 +634,8 @@ top-level `update` or project-level `uninstall` command. See
 
 ## Stability
 
-`0.8.0-dev.1` remains a pre-1.0 development candidate. Grounding v3, the
+`0.9.0` is a pre-1.0 source release. RED -> GREEN -> CLEAN,
+candidate invalidation, Grounding v3, the
 assurance protocol, schemas, conformance catalog, and reference process remain
 bounded or experimental. They may change
 incompatibly before 1.0; a semantic change must use a new `protocolVersion` and

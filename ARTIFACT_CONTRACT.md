@@ -41,6 +41,27 @@ schemaVersion: 1
 Existing artifacts without this marker remain valid input. Workflow scripts must
 treat missing schemaVersion as legacy format, not as corruption.
 
+## v0.9 Local Candidate Recovery Transaction
+
+`steadyspec candidate` is an internal support command, not a sixth lifecycle
+verb. Before RED, `start` captures exact bytes and mode for each declared regular
+file, or records that the path did not exist. It also binds the declared-path Git
+index and a workspace observation outside the active change/control directories.
+`commit` retains the snapshot until evidence and Grounding reconciliation finish;
+`finalize` removes it. `invalidate` records the rejected observation and
+`restore` writes the baseline only when every declared path is still either the
+bound invalidated value or already restored, the index is unchanged, and no
+out-of-bound workspace delta appeared.
+
+Transactions and byte blobs live only under the Git-ignored
+`.steadyspec/runtime/candidate-recovery/`. They are local recovery state, not
+canonical evidence, authorization, semantic proof, or a portable handoff. They
+do not restore directory topology or external side effects. Missing/tampered
+blobs, symlinks, directory replacement, index changes, undeclared deltas, or
+post-invalidation bytes that cannot be distinguished fail closed with
+`attentionRequired=true`; safe restoration reports Agent ownership and keeps the
+delegated goal active.
+
 ## v0.6 Closure Lane Artifact Contract
 
 Closure is an optional support engine under the governed `verify` verb. It does
@@ -87,7 +108,6 @@ closure/
     critic-ref.json
     builder-before.json
     builder-completion.json
-    incomplete-repair-inspection.json
     proofs.json
     proofs/<policy-id>.stdout.txt
     proofs/<policy-id>.stderr.txt
@@ -119,16 +139,21 @@ any mismatch fails closed and never creates agent decision authority.
 `candidate.json` binds intent files, acceptance profile, proof-policy identity,
 and exact candidate bytes into `candidateFingerprint`. Builder-before binds
 finding IDs, planned paths/summaries, authority IDs, proof policies, risk class,
-and a completion token. Completion records exact path/hash deltas and finding
-dispositions. An undeclared delta is preserved for an explicit
-approve/reject/reopen decision; approval never skips fresh proof or evaluation.
+a completion token, and an exact local byte snapshot of its declared paths.
+Completion records exact path/hash deltas and finding dispositions. An
+undeclared/protected delta invalidates the Candidate; no approve/reject/reopen
+route may adopt it. Safe `--restore-invalidated` restores the pre-Builder bytes,
+verifies the full candidate manifest, atomically archives/resets the lineage, and
+returns `attentionRequired=false` for a fresh Candidate.
 
 `evidence-manifest.json` binds proof policy identity, execution result, captured
 stdout/stderr hashes and artifacts, candidate identity, coverage claims, and
 negative-control calibration into `evidenceBundleFingerprint`. Proof output is
-data, never executable instruction. Candidate mutation, policy drift, unknown
-proof result, timeout, truncation, or undeclared output overlap fails closed or
-routes to a visible human/environment state.
+data, never executable instruction. Candidate mutation or undeclared output
+overlap invalidates the Candidate. Policy drift, unknown execution identity,
+timeout, truncation, and environment failure remain explicit states;
+`attentionRequired` distinguishes Agent-owned mechanics from real human
+authority or unsafe recovery.
 
 ### Critic, Builder, and Evaluator contracts
 
@@ -169,12 +194,11 @@ into a semantic verdict by the primary.
 
 ### Progress, staleness, and authority
 
-Each cycle records Critic-time open P1/P2 baseline, recurrence signatures,
-verdict history, and progress diagnostics. Legacy state without that baseline
-is explicitly `unknown-legacy-baseline`; it is not reconstructed from later
-Builder dispositions and cannot invent a no-progress breach. Recurrence,
-same-candidate verdict oscillation, configured no-progress, hard maximum-cycle,
-and wall-clock bounds preserve artifacts and route to human inspection.
+One prepared lineage owns one bounded Candidate: fresh Critic, at most one
+declared Builder repair, configured proofs, and one fresh Evaluator. A second
+proof failure or Evaluator `fix-required` invalidates it instead of opening
+another Builder turn. The configured wall-clock bound remains a visible stop;
+there is no max-cycle, recurrence, or no-progress repair loop.
 
 Any candidate/evidence/policy/fingerprint change makes downstream proof or
 verdict stale. `candidate-ready` means the exact current candidate is ready for
@@ -862,24 +886,24 @@ gather-agent path is neither accepted nor forwarded. The public docs check
 command remains useful diagnostics, but only the transaction helper's check of
 the bound staging tree can support the filesystem transition.
 
-### Hash-Bound Human Decision Transaction
+### Archive Finalization Human Decision Transaction
 
 The existing `steadyspec` executable has a hidden internal support route; it is
 not a sixth methodology verb and is not listed by public help or the workflow
 manifest:
 
 ```text
-steadyspec internal human-transaction prepare --kind <intent-expansion|archive-finalize> --change <active-change> --request <request.json> --json
+steadyspec internal human-transaction prepare --kind archive-finalize --change <active-change> --request <request.json> --json
 steadyspec internal human-transaction status --decision-id <id> --json
 steadyspec internal human-transaction commit --decision-id <id> --decision-record .steadyspec/human-transactions/<id>/decision.json --json
 steadyspec internal human-transaction cancel --decision-id <id> --decision-record .steadyspec/human-transactions/<id>/decision.json --json
 ```
 
-`pending.json` is immutable and binds the kind, active change/repository and
-helper runtime identity, exact source bytes or manifest, exact operation and
-preview, expected postconditions, one-time decision ID, binding hash, and
-pending hash. Valid prepare writes control-plane transaction state only and
-returns `needs-user`; malformed input fails before a pending record is created.
+`pending.json` is immutable and binds the active change/repository and helper
+runtime identity, exact source manifest, archive operation and preview,
+expected postconditions, one-time decision ID, binding hash, and pending hash.
+Valid prepare writes control-plane transaction state only and returns
+`needs-user`; malformed input fails before a pending record is created.
 An active change root must have a non-reserved basename and an exact regular
 `proposal.md`; an archive container is never an active change. Archive source
 and target roots must also be disjoint in both containment directions.
@@ -898,18 +922,6 @@ unapproved domain mutation. Target-scoped lock owner directories are published
 atomically. A live owner blocks; a hash-valid dead owner can be moved to its
 token-specific quarantine and the exact transaction retried without guessing.
 PID reuse may conservatively block and remains an operational soft boundary.
-
-`intent-expansion` accepts only the active change's exact `proposal.md`, one of
-five declared fields, one code-derived whole-line section, and one insertion.
-The insertion and addition end on line boundaries, the composed after-image is
-revalidated as exact UTF-8, and pending carries the complete field before/after
-bytes and text plus a deterministic one-hunk unified preview for human audit.
-Commit can produce only `before[0:offset] + addition + before[offset:]`; exact
-readback proves old-byte preservation and the bound insertion. It does not
-prove that the new text is semantically expansion rather than narrowing. Apply
-therefore stops after prepare and writes drift evidence only after an exact
-commit postcondition; cancel or uncertain process observation writes no drift
-evidence.
 
 `archive-finalize` accepts direct active changes under `docs/changes`,
 `openspec/changes`, or `.meta/changes`, plus an explicit custom active-change
@@ -936,7 +948,7 @@ active change root and reads the resulting artifacts. The preflight does not
 defeat a hostile host or a filesystem race that changes the path after the
 check; those remain explicit operational boundaries.
 
-Apply/archive workflow code owns the argv and decision path, requires an exact
+Archive workflow code owns the argv and decision path, requires an exact
 non-empty `changeDir` on every resume, and requires exact
 argv/exit/single-JSON/change-root agreement. Before commit or cancel it runs the
 helper's read-only status action and binds decision ID, kind, change ID, and
@@ -1068,8 +1080,8 @@ omitted from the ledger.
 
 ### Risk Routing
 
-The agent may classify decisions as low, medium, or high risk, but these hard
-triggers always route to the user:
+The agent may classify decisions as low, medium, or high risk. These hard
+triggers can never be hidden or downgraded below high-risk visibility:
 
 - public API, CLI, or runtime interface change
 - migration, schema, storage, data-loss, or irreversible state change
@@ -1077,10 +1089,17 @@ triggers always route to the user:
 - deletion, behavior removal, or narrowing of a promised capability
 - contradiction with proposal boundary, non-goal, stop condition, or accepted debt
 - change spanning three or more modules/layers
-- re-slicing that changes scope, proof strategy, or user-visible outcome
+- re-slicing that changes authorized scope, an acceptance claim/policy outside
+  Delegated Decisions, or user-visible outcome
 - archive claim that turns fallback/debt into proof
 
-Agent judgment may increase risk. It may not downgrade a hard trigger.
+Agent judgment may increase risk. It may not downgrade a hard trigger. A hard
+trigger is always must-read, but `high` is not synonymous with `needs-user`.
+The ready Delegated Decisions may keep reversible technical work Agent-owned.
+Human attention is required only when ownership is `user`/`shared`, the change
+crosses Authorized Outcome or Hard Constraints, undelegated acceptance/risk
+authority is needed, an external effect is irreversible, or safe recovery
+cannot distinguish the bytes.
 
 ### Attention Report
 
@@ -1118,11 +1137,15 @@ Apply may re-slice work only by recording a re-slice event:
 | Risk Level | low|medium|high |
 | Owner | agent|user|shared |
 | Proof Impact | <what proof changed> |
-| User Decision | <required if high-risk or user-owned> |
+| User Decision | <required if user/shared or outside ready delegation> |
 ```
 
-Re-slicing that changes scope, proof strategy, or user-visible outcome is
-high-risk and user-owned.
+Re-slicing that changes only technical decomposition, implementation scope, or
+proof organization inside Authorized Outcome, Hard Constraints, and ready
+Delegated Decisions is high-risk-visible but Agent-owned. A re-slice becomes
+user/shared only when it changes authorized scope or outcome, changes an
+acceptance claim/policy outside delegation, needs risk authority, or introduces
+an irreversible effect.
 
 ### Trust Checkpoint
 
@@ -1144,10 +1167,11 @@ archive and does not replace tests.
 ```
 
 The checkpoint must name any proof claim that is too broad for its evidence.
-Any `blocked` gate or `misclassified` delegation/risk gate must route to
-`re-open-intent` or `stop`. `archive` is structurally eligible only when all
-five gates are `pass`; visible `gap` remains a migration state, not archive
-proof.
+A missing authority boundary or actual pending user/shared decision routes to
+`re-open-intent` or `stop`. A blocked/misclassified evidence or risk record with
+no human decision remains Agent-owned repair and routes to `continue`.
+`archive` is structurally eligible only when all five gates are `pass`; visible
+`gap` remains a migration state, not archive proof.
 
 ### Handoff Snapshot
 
@@ -1163,7 +1187,7 @@ able to create a handoff snapshot:
 | Current Intent | <one sentence> |
 | Boundary | <in scope / out of scope summary> |
 | Ledger Summary | <must-read plus collapsed count> |
-| Pending User Decisions | <high-risk/user-owned items> |
+| Pending User Decisions | <actual user/shared or outside-delegation items> |
 | Proof Signals | <passed/failed/missing> |
 | Drift Events | <events or None> |
 | Debt/Fallback | <accepted debt, fallback, or None> |
@@ -1284,12 +1308,3 @@ fallback or any other non-pass result is `partial`, and an empty set is
 `no-proof`. Apply writes only a conflict-free changed merge, then requires exact
 content-string readback; a mismatch stops instead of reporting the evidence as
 written.
-
-## Patch Dependency Order
-
-1. Establish this contract and legacy evidence migration adapters.
-2. Update propose workflow shape, debate triggers, and grill budget.
-3. Update apply evidence writing and refactor proof validation.
-4. Restore archive Gate 2 half-auto user confirmation.
-5. Add explore no-substrate and context archaeology guards.
-6. Validate syntax and package consistency.

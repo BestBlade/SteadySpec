@@ -7,6 +7,12 @@ const crypto = require("crypto");
 const { spawn, spawnSync } = require("child_process");
 const { buildScrubbedEnv } = require("../en/runtime/closure-env");
 const { terminateProcessTree } = require("../en/runtime/process-cleanup");
+const {
+  captureCandidateBaseline,
+  discardCandidateSnapshot,
+  observeCandidatePaths,
+  restoreCandidateBaseline,
+} = require("./candidate-recovery");
 
 const CONTRACT_VERSION = "0.6";
 const SHA256_ID = /^sha256:[a-f0-9]{64}$/;
@@ -21,10 +27,10 @@ const DIMENSION_IDS = [
 const STATES = new Set([
   "idle", "critic-required", "builder-required", "builder-in-progress",
   "proofs-required", "evaluator-required", "evaluator-running",
-  "candidate-ready", "fix-required", "needs-user",
+  "candidate-ready", "candidate-invalidated", "needs-user",
   "blocked-by-environment", "non-convergent", "abandoned",
 ]);
-const TERMINAL_STATES = new Set(["candidate-ready", "needs-user", "blocked-by-environment", "non-convergent", "abandoned"]);
+const TERMINAL_STATES = new Set(["candidate-ready", "candidate-invalidated", "needs-user", "blocked-by-environment", "non-convergent", "abandoned"]);
 const STATE_KEYS = [
   "schemaVersion", "contractVersion", "lineageId", "change", "mode", "state",
   "cycle", "nextAction", "inProgressStep", "completedSteps",
@@ -45,9 +51,9 @@ const ROLE_CONTRACTS = {
   evaluator: "evaluator-json-v1",
 };
 const SCHEMA_SHA256 = {
-  state: "sha256:007c6ef475f5653b5dc633979a5c173467dfb661097f0a1776d46183bd57c91f",
+  state: "sha256:8027ae829442f3acef1f9a9ed244b00985811223fba08e0c3a5911ea63a222bc",
   profile: "sha256:9547f68d3531080fd2b9dd3d0f3295974356c9f0dba4c7acd8a6c080fbc62d64",
-  config: "sha256:383bf4a7cc9f129b683e83b01cf61a8d644f7f05c753d4979ea3d11097b9f51b",
+  config: "sha256:e09243a9603490209b7944eba30921b8fd3314354336501aa921b39609d30376",
 };
 const SENSITIVE_PATH = /(?:^|\/)(?:\.git|node_modules|cross-agent|closure)(?:\/|$)|(?:^|\/)\.env(?:\.|$)|\.(?:pem|key|p12|pfx)$/i;
 const AUTO_PROTECTED_PATHS = [
@@ -83,11 +89,12 @@ Usage:
   steadyspec closure --change <id-or-path> --evaluator-start <record.json> [--json]
   steadyspec closure --change <id-or-path> --import-evaluator <run-dir> [--json]
   steadyspec closure --change <id-or-path> --check [--json]
-  steadyspec closure --change <id-or-path> --decide <resume|approve|reject|reopen|abandon> --reason <text> [--json]
+  steadyspec closure --change <id-or-path> --decide <resume|reopen|abandon> --reason <text> [--json]
   steadyspec closure --change <id-or-path> --recover-previous --reason <text> [--json]
+  steadyspec closure --change <id-or-path> --restore-invalidated --reason <text> [--json]
   steadyspec closure --change <id-or-path> --reset --reason <text> [--json]
 
-This support command persists and validates a closure cycle. It never edits
+This support command persists and validates one closure candidate. It never edits
 implementation files and never replaces human-owned decisions.
 `;
 }
@@ -95,7 +102,7 @@ implementation files and never replaces human-owned decisions.
 function parseArgs(argv) {
   const args = { repo: process.cwd(), change: null, json: false, reason: null, action: null, value: null };
   const valueActions = new Set(["--calibrate", "--import-critic", "--builder-before", "--builder-complete", "--evaluator-start", "--import-evaluator", "--decide"]);
-  const flagActions = new Set(["--validate-config", "--prepare", "--status", "--dry-run-env", "--run-proofs", "--check", "--recover-previous", "--reset"]);
+  const flagActions = new Set(["--validate-config", "--prepare", "--status", "--dry-run-env", "--run-proofs", "--check", "--recover-previous", "--restore-invalidated", "--reset"]);
   for (let index = 2; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--help" || arg === "-h") {
@@ -127,7 +134,7 @@ function parseArgs(argv) {
   }
   if (!args.change) throw new Error("--change is required");
   if (!args.action) throw new Error("one closure action is required");
-  if (["decide", "recover-previous", "reset"].includes(args.action) && !args.reason) throw new Error(`--${args.action} requires --reason`);
+  if (["decide", "recover-previous", "restore-invalidated", "reset"].includes(args.action) && !args.reason) throw new Error(`--${args.action} requires --reason`);
   return args;
 }
 
@@ -380,7 +387,9 @@ function validateConfigShape(config, errors) {
   if (typeof config.acceptanceProfile !== "string" || !config.acceptanceProfile.trim()) errors.push("closure config acceptanceProfile is required");
   if (!config.limits || typeof config.limits !== "object") errors.push("closure config limits object is required");
   else {
-    for (const [key, minimum] of [["maxCycles", 1], ["wallClockMs", 60000], ["maxAutoFiles", 1], ["recurrenceLimit", 1], ["noProgressCycles", 1]]) {
+    const limitKeys = new Set(["wallClockMs", "maxAutoFiles"]);
+    for (const key of Object.keys(config.limits)) if (!limitKeys.has(key)) errors.push(`closure config limits.${key} is not supported`);
+    for (const [key, minimum] of [["wallClockMs", 60000], ["maxAutoFiles", 1]]) {
       if (!Number.isInteger(config.limits[key]) || config.limits[key] < minimum) errors.push(`closure config limits.${key} must be integer >= ${minimum}`);
     }
   }
@@ -708,7 +717,7 @@ function initialState(repo, changeDir, loaded, manifest) {
     builder: null,
     proofs: [],
     evaluator: null,
-    counters: { startedAt: now, evaluations: 0, noProgressCycles: 0, recurrence: {}, fingerprintHistory: [hashValue(manifest)], verdictHistory: [], progressHistory: [] },
+    counters: { startedAt: now, evaluations: 0, fingerprintHistory: [hashValue(manifest)] },
     escalations: [],
     decisions: [],
     contextLimits: ["Windows single-user", "no Builder OS sandbox", "no proof side-effect isolation", "machine verdict is not human acceptance"],
@@ -723,185 +732,6 @@ function cycleDir(changeDir, state) {
 
 function cycleDirFor(changeDir, cycle) {
   return path.join(closurePaths(changeDir).cycles, String(cycle).padStart(3, "0"));
-}
-
-const EVALUATOR_ATTRIBUTION_REF_IDENTITY_FIELDS = [
-  "requestedRole",
-  "roleContract",
-  "includedScopeFingerprint",
-  "targetBaselineFingerprint",
-  "invocationId",
-  "reviewer",
-  "transport",
-  "expectedRunDir",
-  "candidateFingerprint",
-  "evidenceBundleFingerprint",
-  "startedAt",
-];
-
-function evaluatorAttributionIdentityErrors(invocation, evaluatorRef, verdict, targetCycle) {
-  const errors = [];
-  for (const field of EVALUATOR_ATTRIBUTION_REF_IDENTITY_FIELDS) {
-    if (evaluatorRef[field] !== invocation[field]) errors.push(`evaluator ref ${field} disagrees with invocation`);
-  }
-  for (const field of ["candidateFingerprint", "evidenceBundleFingerprint", "targetBaselineFingerprint"]) {
-    if (verdict[field] !== invocation[field]) errors.push(`evaluator verdict ${field} disagrees with invocation`);
-  }
-  for (const field of ["verdict", "verdictReason"]) {
-    if (evaluatorRef[field] !== verdict[field]) errors.push(`evaluator ref ${field} disagrees with verdict`);
-  }
-  for (const field of ["independence", "residualUnknowns"]) {
-    if (hashValue(evaluatorRef[field]) !== hashValue(verdict[field])) errors.push(`evaluator ref ${field} disagrees with verdict`);
-  }
-  if (evaluatorRef.evaluatedCycle !== undefined && evaluatorRef.evaluatedCycle !== targetCycle) errors.push("evaluator ref evaluatedCycle disagrees with invocation cycle");
-  if (normalizeRel(evaluatorRef.run) !== normalizeRel(invocation.expectedRunDir)) errors.push("evaluator ref run disagrees with invocation expectedRunDir");
-  const expectedEvaluation = `${String(invocation.expectedRunDir).replace(/[\\/]+$/, "")}/evaluation.json`;
-  if (normalizeRel(evaluatorRef.evaluation) !== normalizeRel(expectedEvaluation)) errors.push("evaluator ref evaluation path disagrees with invocation expectedRunDir");
-  return errors;
-}
-
-function assertEvaluatorAttributionMapping(changeDir, row) {
-  if (!row || !Number.isInteger(row.sourceCycle) || !Number.isInteger(row.targetCycle) || !row.evaluatorRef || !row.verdict) {
-    throw new Error("Evaluator attribution repair mapping is incomplete");
-  }
-  const invocationFile = path.join(cycleDirFor(changeDir, row.targetCycle), "evaluator-invocation.json");
-  if (!fs.existsSync(invocationFile)) throw new Error(`Evaluator attribution target cycle ${row.targetCycle} has no saved invocation`);
-  const invocation = readJson(invocationFile);
-  if (row.sourceCycle === row.targetCycle) throw new Error("Evaluator attribution repair mapping cannot relocate a cycle onto itself");
-  const errors = evaluatorAttributionIdentityErrors(invocation, row.evaluatorRef, row.verdict, row.targetCycle);
-  if (errors.length) throw new Error(`Evaluator attribution mapping ${row.sourceCycle}->${row.targetCycle} failed invocation identity: ${errors.join("; ")}`);
-}
-
-function evaluatorArtifactPair(directory) {
-  const refFile = path.join(directory, "evaluator-ref.json");
-  const verdictFile = path.join(directory, "verdict.json");
-  const hasRef = fs.existsSync(refFile);
-  const hasVerdict = fs.existsSync(verdictFile);
-  if (hasRef !== hasVerdict) throw new Error(`Evaluator attribution pair is incomplete in ${directory}`);
-  return hasRef ? { ref: fs.readFileSync(refFile), verdict: fs.readFileSync(verdictFile) } : null;
-}
-
-function evaluatorPayloadPair(row) {
-  return {
-    ref: Buffer.from(`${JSON.stringify(row.evaluatorRef, null, 2)}\n`, "utf8"),
-    verdict: Buffer.from(`${JSON.stringify(row.verdict, null, 2)}\n`, "utf8"),
-  };
-}
-
-function evaluatorPairsEqual(left, right) {
-  return Boolean(left && right && left.ref.equals(right.ref) && left.verdict.equals(right.verdict));
-}
-
-function preflightEvaluatorAttributionRepair(changeDir, mappings) {
-  const pairs = new Map();
-  const payloads = new Map();
-  const involvedCycles = new Set();
-  for (const row of mappings) {
-    assertEvaluatorAttributionMapping(changeDir, row);
-    payloads.set(row, evaluatorPayloadPair(row));
-    involvedCycles.add(row.sourceCycle);
-    involvedCycles.add(row.targetCycle);
-  }
-  for (const cycle of involvedCycles) pairs.set(cycle, evaluatorArtifactPair(cycleDirFor(changeDir, cycle)));
-  for (const cycle of involvedCycles) {
-    const observed = pairs.get(cycle);
-    if (!observed) continue;
-    const allowed = mappings.filter((row) => row.sourceCycle === cycle || row.targetCycle === cycle).map((row) => payloads.get(row));
-    if (!allowed.some((payload) => evaluatorPairsEqual(observed, payload))) {
-      throw new Error(`Evaluator attribution cycle ${cycle} conflicts with the prepared journal payloads`);
-    }
-  }
-  for (const row of mappings) {
-    const payload = payloads.get(row);
-    const sourceMatches = evaluatorPairsEqual(pairs.get(row.sourceCycle), payload);
-    const targetMatches = evaluatorPairsEqual(pairs.get(row.targetCycle), payload);
-    if (!sourceMatches && !targetMatches) {
-      throw new Error(`Evaluator attribution mapping ${row.sourceCycle}->${row.targetCycle} has no exact source or committed target payload`);
-    }
-  }
-}
-
-function applyEvaluatorAttributionRepair(changeDir, journalFile, journal) {
-  preflightEvaluatorAttributionRepair(changeDir, journal.mappings);
-  const targets = new Set(journal.mappings.map((row) => row.targetCycle));
-  for (const row of journal.mappings) {
-    const targetDir = cycleDirFor(changeDir, row.targetCycle);
-    writeJsonAtomic(path.join(targetDir, "evaluator-ref.json"), row.evaluatorRef);
-    writeJsonAtomic(path.join(targetDir, "verdict.json"), row.verdict);
-  }
-  for (const row of journal.mappings) {
-    if (row.sourceCycle === row.targetCycle || targets.has(row.sourceCycle)) continue;
-    fs.rmSync(path.join(cycleDirFor(changeDir, row.sourceCycle), "evaluator-ref.json"), { force: true });
-    fs.rmSync(path.join(cycleDirFor(changeDir, row.sourceCycle), "verdict.json"), { force: true });
-  }
-  for (const row of journal.mappings) {
-    const targetDir = cycleDirFor(changeDir, row.targetCycle);
-    if (!evaluatorPairsEqual(evaluatorArtifactPair(targetDir), evaluatorPayloadPair(row))) {
-      throw new Error(`Evaluator attribution repair could not verify cycle ${row.targetCycle}`);
-    }
-  }
-  const committed = { ...journal, status: "committed", completedAt: journal.completedAt || new Date().toISOString() };
-  writeJsonAtomic(journalFile, committed);
-  return committed;
-}
-
-function reconcileEvaluatorArtifactAttribution(changeDir) {
-  const files = closurePaths(changeDir);
-  const journalFile = path.join(files.closureDir, "evaluator-artifact-attribution-repair.json");
-  if (fs.existsSync(journalFile)) {
-    const prior = readJson(journalFile);
-    if (prior.schemaVersion !== 1 || !Array.isArray(prior.mappings)) throw new Error("Evaluator attribution repair journal is invalid");
-    if (prior.status === "prepared") return applyEvaluatorAttributionRepair(changeDir, journalFile, prior);
-    if (prior.status !== "committed") throw new Error(`Evaluator attribution repair journal has invalid status ${prior.status}`);
-  }
-  if (!fs.existsSync(files.cycles)) return null;
-  const cycleEntries = fs.readdirSync(files.cycles, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && /^\d{3}$/.test(entry.name))
-    .map((entry) => ({ cycle: Number(entry.name), dir: path.join(files.cycles, entry.name) }));
-  const invocationCycle = new Map();
-  for (const entry of cycleEntries) {
-    const invocationFile = path.join(entry.dir, "evaluator-invocation.json");
-    if (!fs.existsSync(invocationFile)) continue;
-    const invocation = readJson(invocationFile);
-    if (!invocation.invocationId) throw new Error(`Evaluator invocation in cycle ${entry.cycle} has no invocationId`);
-    if (invocationCycle.has(invocation.invocationId)) throw new Error(`Evaluator invocationId ${invocation.invocationId} appears in multiple cycles`);
-    invocationCycle.set(invocation.invocationId, { cycle: entry.cycle, invocation });
-  }
-  const mappings = [];
-  const targetCycles = new Set();
-  for (const entry of cycleEntries) {
-    const refFile = path.join(entry.dir, "evaluator-ref.json");
-    const verdictFile = path.join(entry.dir, "verdict.json");
-    const hasRef = fs.existsSync(refFile);
-    const hasVerdict = fs.existsSync(verdictFile);
-    if (!hasRef && !hasVerdict) continue;
-    if (hasRef !== hasVerdict) throw new Error(`Evaluator attribution in cycle ${entry.cycle} is incomplete`);
-    const evaluatorRef = readJson(refFile);
-    const verdict = readJson(verdictFile);
-    const target = invocationCycle.get(evaluatorRef.invocationId);
-    if (!target) throw new Error(`Evaluator ref ${evaluatorRef.invocationId || "(missing)"} has no matching invocation cycle`);
-    const targetCycle = target.cycle;
-    if (evaluatorRef.candidateFingerprint !== verdict.candidateFingerprint
-      || evaluatorRef.evidenceBundleFingerprint !== verdict.evidenceBundleFingerprint
-      || evaluatorRef.targetBaselineFingerprint !== verdict.targetBaselineFingerprint) {
-      throw new Error(`Evaluator ref/verdict fingerprints disagree in cycle ${entry.cycle}`);
-    }
-    const identityErrors = evaluatorAttributionIdentityErrors(target.invocation, evaluatorRef, verdict, targetCycle);
-    if (identityErrors.length) throw new Error(`Evaluator attribution in cycle ${entry.cycle} failed invocation identity: ${identityErrors.join("; ")}`);
-    if (targetCycles.has(targetCycle)) throw new Error(`Multiple Evaluator refs resolve to cycle ${targetCycle}`);
-    targetCycles.add(targetCycle);
-    if (entry.cycle !== targetCycle) mappings.push({ sourceCycle: entry.cycle, targetCycle, evaluatorRef, verdict });
-  }
-  if (!mappings.length) return fs.existsSync(journalFile) ? readJson(journalFile) : null;
-  const journal = {
-    schemaVersion: 1,
-    status: "prepared",
-    createdAt: new Date().toISOString(),
-    reason: "repair-fix-required-evaluator-cycle-attribution",
-    mappings,
-  };
-  writeJsonAtomic(journalFile, journal);
-  return applyEvaluatorAttributionRepair(changeDir, journalFile, journal);
 }
 
 function emit(result, args) {
@@ -926,6 +756,8 @@ function resultFromState(state, extra = {}) {
     state: state.state,
     cycle: state.cycle,
     action: state.nextAction,
+    attentionRequired: state.state === "needs-user",
+    recoveryOwner: state.state === "needs-user" ? "human-or-forensics" : "agent",
     candidateFingerprint: state.candidateFingerprint,
     evidenceBundleFingerprint: state.evidenceBundleFingerprint,
     ...extra,
@@ -1038,7 +870,7 @@ function validateBuilderBefore(record, state, loaded, repo) {
     errors.push(...validateAutoRiskAssessment(record));
     for (const change of record.changes || []) {
       try {
-        if (isAutoProtectedPath(change.path)) errors.push(`auto Builder path requires explicit human reopen before editing: ${normalizeRel(change.path)}`);
+        if (isAutoProtectedPath(change.path)) errors.push(`auto Builder path is outside the one bounded repair candidate: ${normalizeRel(change.path)}`);
       } catch (error) {
         // Path validation already reports the canonical error above.
       }
@@ -1272,67 +1104,6 @@ function validateEvaluation(value, state, profile) {
   return errors;
 }
 
-function normalizedFindingSignature(finding) {
-  const claim = String(finding && finding.claim || "")
-    .toLowerCase()
-    .replace(/[`*_#]/g, "")
-    .replace(/\b(?:cf|nf|f)\d+\b/g, "<finding>")
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim()
-    .replace(/\s+/g, " ");
-  return hashValue({ claim });
-}
-
-function evaluateLoopSafety(state, evaluation, config, beforeFindings) {
-  state.counters.recurrence = state.counters.recurrence || {};
-  state.counters.verdictHistory = state.counters.verdictHistory || [];
-  state.counters.progressHistory = state.counters.progressHistory || [];
-  const fixedBefore = new Map((beforeFindings || [])
-    .filter((finding) => finding.status === "fixed")
-    .map((finding) => [normalizedFindingSignature(finding), finding]));
-  const blockingStatuses = new Set(["open", "carried-forward", "needs-user", "blocked"]);
-  const blocking = state.findings.filter((finding) => /^P[12]$/.test(finding.severity || "") && blockingStatuses.has(finding.status));
-  const repeated = [];
-  const seen = new Set();
-  for (const finding of blocking) {
-    const signature = normalizedFindingSignature(finding);
-    if (seen.has(signature) || !fixedBefore.has(signature)) continue;
-    seen.add(signature);
-    const record = state.counters.recurrence[signature] || { count: 0, findingIds: [], firstCycle: state.cycle };
-    record.count += 1;
-    record.lastCycle = state.cycle;
-    record.findingIds = [...new Set([...record.findingIds, fixedBefore.get(signature).findingId, finding.findingId])];
-    state.counters.recurrence[signature] = record;
-    if (record.count >= config.limits.recurrenceLimit) repeated.push({ signature, ...record });
-  }
-  const priorVerdict = [...state.counters.verdictHistory].reverse()
-    .find((entry) => entry.candidateFingerprint === state.candidateFingerprint);
-  const oscillation = priorVerdict && priorVerdict.verdict !== evaluation.verdict
-    ? { candidateFingerprint: state.candidateFingerprint, priorVerdict: priorVerdict.verdict, currentVerdict: evaluation.verdict, priorCycle: priorVerdict.cycle, currentCycle: state.cycle }
-    : null;
-  state.counters.verdictHistory.push({ cycle: state.cycle, candidateFingerprint: state.candidateFingerprint, verdict: evaluation.verdict, at: new Date().toISOString() });
-  const progress = {
-    cycle: state.cycle,
-    verdict: evaluation.verdict,
-    openP12: blocking.length,
-    resolved: state.findings.filter((finding) => ["fixed", "rejected-with-evidence"].includes(finding.status)).length,
-    repeated: repeated.length,
-    at: new Date().toISOString(),
-  };
-  state.counters.progressHistory.push(progress);
-  return repeated.length ? { reason: "finding-recurrence", repeated, progress } : oscillation ? { reason: "candidate-verdict-oscillation", oscillation, progress } : null;
-}
-
-function evaluateConfiguredLoopLimit(state, config, progressBaselineKnown) {
-  if (state.cycle >= config.limits.maxCycles) {
-    return { reason: "max-cycles", observed: state.cycle, limit: config.limits.maxCycles };
-  }
-  if (progressBaselineKnown && state.counters.noProgressCycles >= config.limits.noProgressCycles) {
-    return { reason: "no-progress", observed: state.counters.noProgressCycles, limit: config.limits.noProgressCycles };
-  }
-  return null;
-}
-
 function evaluateWallClockLimit(state, config, now = Date.now()) {
   const startedAt = Date.parse(state && state.counters && state.counters.startedAt);
   const limit = config && config.limits && config.limits.wallClockMs;
@@ -1341,6 +1112,39 @@ function evaluateWallClockLimit(state, config, now = Date.now()) {
   }
   const observed = Math.max(0, now - startedAt);
   return observed > limit ? { reason: "wall-clock", observed, limit } : null;
+}
+
+function candidateBaselineManifest(state) {
+  return state.builder && state.builder.beforeManifest
+    ? state.builder.beforeManifest
+    : state.candidateManifest;
+}
+
+function invalidateCandidate(state, reason, details = {}) {
+  const baseline = candidateBaselineManifest(state);
+  const { repo, ...recordedDetails } = details;
+  if (repo && state.builder && state.builder.beforeSnapshot && !state.builder.snapshotFinalizedAt) {
+    state.builder.invalidatedObservation = observeCandidatePaths(repo, state.builder.beforeSnapshot);
+    state.builder.invalidatedAt = new Date().toISOString();
+  }
+  const escalation = {
+    at: new Date().toISOString(),
+    reason,
+    baselineFingerprint: baseline ? hashValue(baseline) : null,
+    observedCandidateFingerprint: details.observedCandidateFingerprint || state.candidateFingerprint,
+    ...recordedDetails,
+  };
+  state.state = "candidate-invalidated";
+  state.nextAction = "restore-candidate-baseline-then-reset";
+  state.inProgressStep = null;
+  state.escalations.push(escalation);
+  return escalation;
+}
+
+function finalizeCandidateRecoverySnapshot(state, repo) {
+  if (!state.builder || !state.builder.beforeSnapshot || state.builder.snapshotFinalizedAt) return;
+  discardCandidateSnapshot(repo, state.builder.beforeSnapshot);
+  state.builder.snapshotFinalizedAt = new Date().toISOString();
 }
 
 function proofFailureFindingId(state, proof, policyManifest) {
@@ -1385,7 +1189,7 @@ function ensureProofFailureFinding(state, config) {
     ],
     breakingScenario: "The candidate cannot satisfy its declared proof contract, and Builder authorization would otherwise have no open finding to reference.",
     alternative: "Classify timeout or process-launch errors as environment failures; ordinary unexpected exits remain candidate repair work.",
-    recommendedAction: `Record a bounded Builder repair for ${proof.policyId}, then rerun the complete bound proof set.`,
+    recommendedAction: `Record the one bounded Builder repair allowed for ${proof.policyId}, then rerun the complete bound proof set; another failure invalidates the candidate.`,
     status: "open",
   };
   if (existing) Object.assign(existing, finding);
@@ -1422,53 +1226,22 @@ async function actionPrepare(context) {
     writeState(changeDir, state);
     return resultFromState(state, { status: "prepared", exitCode: 0, warnings: loaded.warnings });
   }
-  if (state.candidateFingerprint === fingerprint && state.state === "builder-required" && state.nextAction === "repair-failed-proof") {
-    const recovery = ensureProofFailureFinding(state, loaded.config);
-    if (recovery.status === "policy-drift") {
-      state.state = "needs-user";
-      state.nextAction = "restore-bound-proof-policy-or-reopen";
-      state.escalations.push({ at: new Date().toISOString(), reason: "failed-proof-policy-drift", policyId: recovery.policyId });
-      writeState(changeDir, state);
-      return resultFromState(state, { status: "needs-user", exitCode: 2, errors: [`proof policy ${recovery.policyId} changed before failed-proof recovery`] });
-    }
-    if (recovery.status !== "ready") {
-      state.state = "needs-user";
-      state.nextAction = "inspect-unrecoverable-proof-failure";
-      state.escalations.push({ at: new Date().toISOString(), reason: "failed-proof-finding-unrecoverable" });
-      writeState(changeDir, state);
-      return resultFromState(state, { status: "needs-user", exitCode: 2, errors: ["failed-proof state has no durable ordinary proof failure to reconcile"] });
-    }
-    if (recovery.created) state.escalations.push({ at: new Date().toISOString(), reason: "legacy-proof-failure-finding-migrated", findingId: recovery.findingId });
-    state.nextAction = "record-builder-before";
-    writeState(changeDir, state);
-    return resultFromState(state, { status: recovery.created ? "proof-failure-migrated" : "proof-failure-ready", exitCode: 0, findingId: recovery.findingId, warnings: loaded.warnings });
-  }
   if (state.candidateFingerprint === fingerprint) return resultFromState(state, { status: "resumed", exitCode: 0, warnings: loaded.warnings });
-  if (state.cycle >= loaded.config.limits.maxCycles) {
-    state.state = "non-convergent";
-    state.nextAction = "inspect-progress-and-decide";
-    state.escalations.push({ at: new Date().toISOString(), reason: "max-cycles", previousFingerprint: state.candidateFingerprint, observedFingerprint: fingerprint });
-    writeState(changeDir, state);
-    return resultFromState(state, { errors: ["candidate changed after maximum cycle limit"] });
-  }
   const changes = manifestDiff(state.candidateManifest, manifest);
-  state.cycle += 1;
-  state.state = "critic-required";
-  state.nextAction = "run-critic";
-  state.inProgressStep = null;
-  state.completedSteps = [];
-  state.candidateManifest = manifest;
-  state.candidateFingerprint = fingerprint;
-  state.evidenceManifest = null;
-  state.evidenceBundleFingerprint = null;
-  state.builder = null;
-  state.proofs = [];
-  state.evaluator = null;
-  state.counters.fingerprintHistory.push(fingerprint);
-  fs.mkdirSync(cycleDir(changeDir, state), { recursive: true });
-  writeJson(path.join(cycleDir(changeDir, state), "candidate.json"), manifest);
+  invalidateCandidate(state, "candidate-changed-after-binding", {
+    repo,
+    previousCandidateFingerprint: state.candidateFingerprint,
+    observedCandidateFingerprint: fingerprint,
+    changedInputs: changes,
+  });
   writeState(changeDir, state);
-  return resultFromState(state, { status: "candidate-refreshed", exitCode: 0, changedInputs: changes });
+  return resultFromState(state, {
+    status: "candidate-invalidated",
+    exitCode: 2,
+    observedCandidateFingerprint: fingerprint,
+    changedInputs: changes,
+    errors: ["candidate inputs changed after binding; restore the bound baseline and reset before a fresh candidate"],
+  });
 }
 
 async function actionStatus(context) {
@@ -1537,7 +1310,6 @@ async function actionImportCritic(context, input) {
   if (parsed.errors.length) throw new Error(`Critic output is ambiguous: ${parsed.errors.join("; ")}`);
   const findings = parsed.findings;
   state.findings = findings;
-  state.counters.cycleOpenP12 = findings.filter((row) => /^P[12]$/.test(row.severity || "") && row.status === "open").length;
   state.completedSteps.push(`critic:${state.cycle}`);
   state.state = findings.length ? "builder-required" : "proofs-required";
   state.nextAction = findings.length ? "record-builder-before" : "run-proofs";
@@ -1565,6 +1337,16 @@ async function actionBuilderBefore(context, input) {
   const errors = validateBuilderBefore(record, state, loaded, repo);
   if (errors.length) return { ...resultFromState(state), status: "invalid-builder-before", exitCode: 2, errors };
   const token = builderToken(state, record);
+  let beforeSnapshot;
+  try {
+    beforeSnapshot = captureCandidateBaseline(
+      repo,
+      { changePath: state.change.path, sliceId: `closure-${state.lineageId}-${state.cycle}` },
+      record.changes.map((change) => normalizeRel(change.path)),
+    );
+  } catch (error) {
+    return { ...resultFromState(state), status: "invalid-builder-before", exitCode: 2, attentionRequired: false, recoveryOwner: "agent", errors: [`Builder byte baseline could not be captured: ${error.message}`] };
+  }
   state.builder = {
     beforeRecord: record,
     findingIds: record.findingIds,
@@ -1574,6 +1356,8 @@ async function actionBuilderBefore(context, input) {
     riskClass: record.riskClass,
     riskAssessment: record.riskAssessment || null,
     beforeManifest: state.candidateManifest,
+    beforeSnapshot,
+    invalidatedObservation: null,
     completionToken: token,
   };
   state.state = "builder-in-progress";
@@ -1581,7 +1365,7 @@ async function actionBuilderBefore(context, input) {
   state.inProgressStep = `builder:${state.cycle}`;
   writeJson(path.join(cycleDir(changeDir, state), "builder-before.json"), { ...record, completionToken: token });
   writeState(changeDir, state);
-  return resultFromState(state, { status: "builder-authorized", completionToken: token, declaredChanges: state.builder.declaredChanges });
+  return resultFromState(state, { status: "builder-authorized", completionToken: token, declaredChanges: state.builder.declaredChanges, byteBaselineFingerprint: beforeSnapshot.snapshotFingerprint });
 }
 
 function invalidateCandidateBoundSteps(state) {
@@ -1602,17 +1386,6 @@ function clearProofAttempt(state, policyId) {
   state.proofs = (state.proofs || []).filter((proof) => proof.policyId !== policyId);
   state.completedSteps = (state.completedSteps || []).filter((completed) => completed !== step);
   if (state.inProgressStep === step) state.inProgressStep = null;
-  state.evidenceManifest = null;
-  state.evidenceBundleFingerprint = null;
-  state.evaluator = null;
-}
-
-function invalidateForFreshCritic(state) {
-  const prefixes = [`critic:${state.cycle}`, `builder:${state.cycle}`, `proof:${state.cycle}:`, `evaluator:${state.cycle}`];
-  state.completedSteps = (state.completedSteps || []).filter((step) => !prefixes.some((prefix) => step === prefix || step.startsWith(`${prefix}:`) || (prefix.endsWith(":") && step.startsWith(prefix))));
-  state.inProgressStep = null;
-  state.builder = null;
-  state.proofs = [];
   state.evidenceManifest = null;
   state.evidenceBundleFingerprint = null;
   state.evaluator = null;
@@ -1644,7 +1417,6 @@ async function actionBuilderComplete(context, input) {
   const { repo, changeDir, loaded } = context;
   const state = readState(changeDir);
   if (!state || state.state !== "builder-in-progress") throw new Error(`builder-complete requires builder-in-progress state; current ${state ? state.state : "missing"}`);
-  const evaluatorAttributionRepair = reconcileEvaluatorArtifactAttribution(changeDir);
   const record = readJson(validateRecordPath(repo, input));
   const errors = validateBuilderCompletion(record, state);
   const manifest = buildCandidateManifest(repo, changeDir, loaded.config, loaded.profile);
@@ -1653,42 +1425,32 @@ async function actionBuilderComplete(context, input) {
   const unexpected = changes.filter((change) => !change.path.startsWith("<") && !declared.has(change.path));
   const protectedChanges = changes.filter(isAutoProtectedChange);
   if (!state.change.targetBaseline) state.change.targetBaseline = targetBaselineFromManifest(state.builder.beforeManifest);
-  if (errors.length || unexpected.length || protectedChanges.length) {
-    state.state = "needs-user";
-    state.nextAction = "inspect-incomplete-repair";
-    const inspectionPath = path.join(cycleDir(changeDir, state), "incomplete-repair-inspection.json");
-    const reason = errors.length ? "builder-completion-invalid" : protectedChanges.length ? "protected-builder-delta" : "undeclared-builder-delta";
-    state.escalations.push({
-      at: new Date().toISOString(),
-      reason,
-      errors,
+  if (errors.length) {
+    return resultFromState(state, { status: "invalid-builder-completion", exitCode: 2, errors });
+  }
+  if (unexpected.length || protectedChanges.length) {
+    const reason = protectedChanges.length ? "protected-builder-delta" : "undeclared-builder-delta";
+    invalidateCandidate(state, reason, {
+      repo,
+      observedCandidateFingerprint: hashValue(manifest),
       unexpected,
       protectedChanges,
-      inspection: repoRelative(repo, inspectionPath),
-      resumeState: "builder-in-progress",
+      changedInputs: changes,
     });
-    const inspection = {
-      planned: state.builder.declaredChanges,
-      actual: changes,
-      unexpected,
-      protectedChanges,
-      errors,
-      completionRecord: record,
-      candidateManifest: manifest,
-      decisions: ["approve", "reject", "reopen"],
-      boundary: protectedChanges.length
-        ? "Protected target/public/proof-strategy changes cannot be auto-approved as mechanical repair. Revert/reject them or explicitly reopen the target for a fresh Critic."
-        : "Only an explicit operator decision may accept or reopen an undeclared Builder delta; approval does not skip fresh proofs and evaluation.",
-    };
-    writeJson(inspectionPath, inspection);
     writeState(changeDir, state);
-    return resultFromState(state, { status: "needs-user", exitCode: 2, inspection, errors: [...errors, ...unexpected.map((row) => `unexpected Builder path ${row.path}`), ...protectedChanges.map((row) => `protected Builder change ${row.path}${row.field ? `:${row.field}` : ""}`)] });
+    return resultFromState(state, {
+      status: "candidate-invalidated",
+      exitCode: 2,
+      observedCandidateFingerprint: hashValue(manifest),
+      changedInputs: changes,
+      errors: [...unexpected.map((row) => `unexpected Builder path ${row.path}`), ...protectedChanges.map((row) => `protected Builder change ${row.path}${row.field ? `:${row.field}` : ""}`)],
+    });
   }
   commitBuilderCompletion(state, record, manifest, changes);
   writeJson(path.join(cycleDir(changeDir, state), "builder-completion.json"), { ...record, actualChanges: changes, candidateFingerprint: state.candidateFingerprint });
   writeJson(path.join(cycleDir(changeDir, state), "candidate.json"), manifest);
   writeState(changeDir, state);
-  return resultFromState(state, { status: "builder-complete", actualChanges: changes, evaluatorAttributionRepair: evaluatorAttributionRepair ? { status: evaluatorAttributionRepair.status, mappings: evaluatorAttributionRepair.mappings.map((row) => ({ sourceCycle: row.sourceCycle, targetCycle: row.targetCycle, invocationId: row.evaluatorRef.invocationId })) } : null });
+  return resultFromState(state, { status: "builder-complete", actualChanges: changes });
 }
 
 async function actionRunProofs(context, hooks = {}) {
@@ -1778,20 +1540,16 @@ async function actionRunProofs(context, hooks = {}) {
     state.completedSteps.push(step);
     const expected = loaded.config.proofPolicies[id].expectedExitCodes || [0];
     if (mutations.length) {
-      state.state = "needs-user";
-      state.nextAction = "inspect-proof-mutation";
-      state.escalations.push({ at: new Date().toISOString(), reason: "proof-mutated-candidate", policyId: id, mutations });
+      invalidateCandidate(state, "proof-mutated-candidate", { repo, policyId: id, mutations });
       writeJson(path.join(cycleDir(changeDir, state), "proofs.json"), state.proofs);
       writeState(changeDir, state);
-      return resultFromState(state, { status: "needs-user", exitCode: 2, errors: [`proof policy ${id} mutated the candidate`], mutations });
+      return resultFromState(state, { status: "candidate-invalidated", exitCode: 2, attentionRequired: false, recoveryOwner: "agent", errors: [`proof policy ${id} mutated the candidate; restore-invalidated must recover the byte baseline before a fresh lineage`], mutations });
     }
     if (result.timedOut || !expected.includes(result.status)) {
-      state.state = result.timedOut || result.error ? "blocked-by-environment" : "builder-required";
-      if (state.state === "builder-required") {
-        const recovery = ensureProofFailureFinding(state, loaded.config);
-        if (recovery.status !== "ready") throw new Error(`failed proof ${id} could not create a Builder finding (${recovery.status})`);
-        state.nextAction = "record-builder-before";
-      } else {
+      const environmentFailure = result.timedOut || result.error;
+      const builderAlreadyUsed = state.completedSteps.includes(`builder:${state.cycle}`);
+      if (environmentFailure) {
+        state.state = "blocked-by-environment";
         state.nextAction = "inspect-proof-environment";
         state.escalations.push({
           at: new Date().toISOString(),
@@ -1802,10 +1560,27 @@ async function actionRunProofs(context, hooks = {}) {
           policySha256: state.candidateManifest.policies[id].sha256,
           proofIdentity: hashValue({ policyId: id, candidateFingerprint: state.candidateFingerprint, stdoutSha256: publicResult.stdoutSha256, stderrSha256: publicResult.stderrSha256, status: publicResult.status, timedOut: publicResult.timedOut, error: publicResult.error }),
         });
+      } else if (!builderAlreadyUsed) {
+        state.state = "builder-required";
+        const recovery = ensureProofFailureFinding(state, loaded.config);
+        if (recovery.status !== "ready") throw new Error(`failed proof ${id} could not create a Builder finding (${recovery.status})`);
+        state.nextAction = "record-builder-before";
+      } else {
+        invalidateCandidate(state, "second-proof-failure", {
+          repo,
+          policyId: id,
+          observedCandidateFingerprint: state.candidateFingerprint,
+          proof: publicResult,
+        });
       }
       writeJson(path.join(cycleDir(changeDir, state), "proofs.json"), state.proofs);
       writeState(changeDir, state);
-      return resultFromState(state, { status: state.state === "builder-required" ? "fix-required" : state.state, exitCode: 2, failedPolicy: id, proof: publicResult });
+      return resultFromState(state, {
+        status: state.state === "builder-required" ? "fix-required" : state.state,
+        exitCode: 2,
+        failedPolicy: id,
+        proof: publicResult,
+      });
     }
     writeState(changeDir, state);
     if (hooks.afterProofCommitted) await hooks.afterProofCommitted({ policyId: id, step, state: JSON.parse(JSON.stringify(state)) });
@@ -1898,15 +1673,20 @@ async function actionImportEvaluator(context, input) {
   const currentManifest = buildCandidateManifest(repo, changeDir, loaded.config, loaded.profile);
   const currentFingerprint = hashValue(currentManifest);
   if (currentFingerprint !== state.candidateFingerprint) {
-    return {
-      ...resultFromState(state),
-      status: "stale",
-      exitCode: 3,
-      action: "prepare",
-      errors: ["candidate inputs changed after the Evaluator invocation was recorded"],
-      changedInputs: manifestDiff(state.candidateManifest, currentManifest),
+    const changedInputs = manifestDiff(state.candidateManifest, currentManifest);
+    invalidateCandidate(state, "candidate-changed-during-evaluator", {
+      repo,
       observedCandidateFingerprint: currentFingerprint,
-    };
+      changedInputs,
+    });
+    writeState(changeDir, state);
+    return resultFromState(state, {
+      status: "candidate-invalidated",
+      exitCode: 2,
+      errors: ["candidate inputs changed after the Evaluator invocation was recorded"],
+      changedInputs,
+      observedCandidateFingerprint: currentFingerprint,
+    });
   }
   if (state.evidenceManifest === null || hashValue(state.evidenceManifest) !== state.evidenceBundleFingerprint) {
     return { ...resultFromState(state), status: "stale", exitCode: 3, action: "run-proofs", errors: ["evidence manifest no longer matches the Evaluator invocation"] };
@@ -1978,9 +1758,6 @@ async function actionImportEvaluator(context, input) {
   state.inProgressStep = null;
   state.completedSteps.push(`evaluator:${state.cycle}`);
   state.counters.evaluations += 1;
-  const beforeFindings = JSON.parse(JSON.stringify(state.findings));
-  const progressBaselineKnown = Number.isInteger(state.counters.cycleOpenP12);
-  const previousOpen = progressBaselineKnown ? state.counters.cycleOpenP12 : null;
   for (const closure of evaluation.findingClosure || []) {
     const finding = state.findings.find((row) => row.findingId === closure.findingId);
     if (finding) Object.assign(finding, { status: closure.status, evaluatorEvidence: closure.evidence || [], residual: closure.residual || null });
@@ -1988,63 +1765,44 @@ async function actionImportEvaluator(context, input) {
   for (const finding of evaluation.newFindings || []) {
     if (finding && finding.findingId && !state.findings.some((row) => row.findingId === finding.findingId)) state.findings.push({ ...finding, status: "open" });
   }
-  const open = state.findings.filter((row) => /^P[12]$/.test(row.severity || "") && (row.status === "open" || row.status === "carried-forward")).length;
-  if (progressBaselineKnown) state.counters.noProgressCycles = open < previousOpen ? 0 : state.counters.noProgressCycles + 1;
-  state.counters.cycleOpenP12 = open;
-  const loopBreach = evaluateLoopSafety(state, evaluation, loaded.config, beforeFindings);
-  const progress = state.counters.progressHistory[state.counters.progressHistory.length - 1];
-  Object.assign(progress, {
-    baselineOpenP12: previousOpen,
-    progressAssessment: progressBaselineKnown ? (open < previousOpen ? "progress" : "no-progress") : "unknown-legacy-baseline",
-    progressDiagnostic: progressBaselineKnown ? null : "cycleOpenP12 was unavailable; noProgressCycles was preserved because post-Builder findings cannot reconstruct the Critic-time baseline",
-  });
   const wallClockLimit = evaluateWallClockLimit(state, loaded.config);
-  const configuredLimit = wallClockLimit || (evaluation.verdict === "fix-required" ? evaluateConfiguredLoopLimit(state, loaded.config, progressBaselineKnown) : null);
   let effectiveVerdict = evaluation.verdict;
-  if (loopBreach || configuredLimit) {
+  if (wallClockLimit) {
     effectiveVerdict = "non-convergent";
     state.state = "non-convergent";
     state.nextAction = "inspect-progress-and-decide";
-    const breaches = [
-      ...(loopBreach ? [{ source: "evaluation-loop-safety", ...loopBreach }] : []),
-      ...(configuredLimit ? [{ source: "configured-limit", ...configuredLimit }] : []),
-    ];
-    const effectiveBreach = breaches[0];
     state.escalations.push({
       at: new Date().toISOString(),
-      ...effectiveBreach,
-      breaches,
+      source: "configured-limit",
+      ...wallClockLimit,
       originalVerdict: evaluation.verdict,
-      originalOpenP12: previousOpen,
-      currentOpenP12: open,
-      progressBaselineKnown,
       recommendedNext: "inspect-progress-and-decide",
     });
   } else if (evaluation.verdict === "candidate-ready") {
     state.state = "candidate-ready";
     state.nextAction = "human-trust-checkpoint";
+    finalizeCandidateRecoverySnapshot(state, repo);
   } else if (evaluation.verdict === "fix-required") {
-    if (configuredLimit) {
-      state.state = "non-convergent";
-      state.nextAction = "inspect-progress-and-decide";
-      state.escalations.push({ at: new Date().toISOString(), ...configuredLimit, progressBaselineKnown, originalOpenP12: previousOpen, currentOpenP12: open, recommendedNext: "inspect-progress-and-decide" });
-    } else {
-      state.cycle += 1;
-      state.state = "builder-required";
-      state.nextAction = "record-builder-before";
-      state.builder = null;
-      state.proofs = [];
-      state.evidenceManifest = null;
-      state.evidenceBundleFingerprint = null;
-      fs.mkdirSync(cycleDir(changeDir, state), { recursive: true });
-      writeJson(path.join(cycleDir(changeDir, state), "candidate.json"), state.candidateManifest);
-    }
+    effectiveVerdict = "candidate-invalidated";
+    invalidateCandidate(state, "evaluator-fix-required", {
+      repo,
+      evaluatorVerdict: evaluation.verdict,
+      evaluatorVerdictReason: evaluation.verdictReason,
+      newFindingIds: (evaluation.newFindings || []).map((finding) => finding.findingId).filter(Boolean),
+    });
   } else {
     state.state = evaluation.verdict;
     state.nextAction = evaluation.verdict === "needs-user" ? "human-trust-decision" : evaluation.verdict === "blocked-by-environment" ? "repair-environment" : "inspect-progress-and-decide";
   }
   writeState(changeDir, state);
-  return resultFromState(state, { status: effectiveVerdict, exitCode: effectiveVerdict === "candidate-ready" ? 0 : 2, verdictReason: evaluation.verdictReason, residualUnknowns: evaluation.residualUnknowns, loopBreach, configuredLimit });
+  return resultFromState(state, {
+    status: effectiveVerdict,
+    exitCode: effectiveVerdict === "candidate-ready" ? 0 : 2,
+    evaluatorVerdict: evaluation.verdict,
+    verdictReason: evaluation.verdictReason,
+    residualUnknowns: evaluation.residualUnknowns,
+    wallClockLimit,
+  });
 }
 
 async function actionCheck(context) {
@@ -2055,7 +1813,20 @@ async function actionCheck(context) {
   const manifest = buildCandidateManifest(repo, changeDir, loaded.config, loaded.profile);
   const fingerprint = hashValue(manifest);
   if (fingerprint !== state.candidateFingerprint) {
-    return { ...resultFromState(state), status: "stale", exitCode: 3, action: "prepare", errors: ["candidate inputs changed after the current closure evidence"], changedInputs: manifestDiff(state.candidateManifest, manifest), observedCandidateFingerprint: fingerprint };
+    const changedInputs = manifestDiff(state.candidateManifest, manifest);
+    invalidateCandidate(state, "candidate-changed-after-closure-evidence", {
+      repo,
+      observedCandidateFingerprint: fingerprint,
+      changedInputs,
+    });
+    writeState(changeDir, state);
+    return resultFromState(state, {
+      status: "candidate-invalidated",
+      exitCode: 2,
+      errors: ["candidate inputs changed after the current closure evidence"],
+      changedInputs,
+      observedCandidateFingerprint: fingerprint,
+    });
   }
   if (state.evidenceManifest !== null && hashValue(state.evidenceManifest) !== state.evidenceBundleFingerprint) {
     return {
@@ -2089,20 +1860,15 @@ async function actionCheck(context) {
   if (wallClockLimit && !TERMINAL_STATES.has(state.state)) {
     return { ...resultFromState(state), status: "non-convergent", exitCode: 2, action: "inspect-progress-and-decide", errors: [`wall clock ${wallClockLimit.observed}ms exceeds configured ${wallClockLimit.limit}ms`] };
   }
+  const status = TERMINAL_STATES.has(state.state) ? state.state : "incomplete";
   return resultFromState(state, {
-    status: state.state === "candidate-ready" ? "candidate-ready" : "incomplete",
+    status,
     exitCode: state.state === "candidate-ready" ? 0 : 2,
     elapsedMs: elapsed,
     proofDurationMs: state.proofs.reduce((sum, row) => sum + (row.durationMs || 0), 0),
     residualUnknowns: state.evaluator ? state.evaluator.residualUnknowns : [],
     errors: state.state === "candidate-ready" ? [] : [`closure is ${state.state}, not candidate-ready`],
   });
-}
-
-function activeIncompleteRepairEscalation(state) {
-  if (state.state !== "needs-user" || !["inspect-incomplete-repair", "revert-unapproved-builder-delta"].includes(state.nextAction)) return null;
-  return [...state.escalations].reverse()
-    .find((entry) => ["undeclared-builder-delta", "protected-builder-delta", "builder-completion-invalid", "rejected-builder-delta-awaiting-revert"].includes(entry.reason)) || null;
 }
 
 function evaluatorInvocationDecisionBasis(state) {
@@ -2190,10 +1956,16 @@ async function actionDecide(context, decision, reason, hooks = {}) {
     if (!fs.existsSync(artifact)) writeJsonAtomic(artifact, committedRetry);
     return resultFromState(state, { status: "decision-already-recorded", decision, decisionId: committedRetry.decisionId, artifact: repoRelative(repo, artifact) });
   }
-  if (!state || !["needs-user", "blocked-by-environment", "non-convergent", "evaluator-running"].includes(state.state)) throw new Error(`decide requires a human-decision or interrupted-evaluator state; current ${state ? state.state : "missing"}`);
-  if (!new Set(["resume", "approve", "reject", "reopen", "abandon"]).has(decision)) throw new Error("--decide must be resume, approve, reject, reopen, or abandon");
+  if (!state || !["candidate-invalidated", "needs-user", "blocked-by-environment", "non-convergent", "evaluator-running"].includes(state.state)) throw new Error(`decide requires a human-decision or interrupted-evaluator state; current ${state ? state.state : "missing"}`);
+  if (!new Set(["resume", "reopen", "abandon"]).has(decision)) throw new Error("--decide must be resume, reopen, or abandon");
+  if (decision === "resume" && state.state !== "blocked-by-environment") throw new Error("resume is limited to an exact recorded environment failure");
+  if (decision === "reopen" && state.state !== "evaluator-running") throw new Error("reopen is limited to an interrupted Evaluator invocation whose candidate bytes are unchanged");
   if (state.state === "evaluator-running" && !new Set(["reopen", "abandon"]).has(decision)) throw new Error("an interrupted evaluator-running invocation may only be explicitly reopened or abandoned; it cannot be resumed or duplicated");
   if (state.state === "evaluator-running" && (!state.evaluator || state.evaluator.status !== "running")) throw new Error("evaluator-running decision requires the exact active evaluator invocation");
+  if (decision === "reopen") {
+    const currentManifest = buildCandidateManifest(repo, changeDir, loaded.config, loaded.profile);
+    if (hashValue(currentManifest) !== state.candidateFingerprint) throw new Error("candidate changed during the interrupted Evaluator invocation; restore/reset instead of reopening it");
+  }
   const preparedDecision = prepareDecisionRecord(changeDir, state, decision, reason);
   const record = preparedDecision.record;
   async function publishDecision(extra = {}) {
@@ -2212,43 +1984,6 @@ async function actionDecide(context, decision, reason, hooks = {}) {
     if (hooks.afterStateCommit) await hooks.afterStateCommit(JSON.parse(JSON.stringify(record)));
     return resultFromState(state, { status: "decision-recorded", decision, decisionId: record.decisionId, artifact: repoRelative(repo, preparedDecision.file), ...extra });
   }
-  const incompleteEscalation = activeIncompleteRepairEscalation(state);
-  const inspectionPath = path.join(cycleDir(changeDir, state), "incomplete-repair-inspection.json");
-  const inspection = incompleteEscalation && fs.existsSync(inspectionPath) ? readJson(inspectionPath) : null;
-
-  if (decision === "approve") {
-    if (!inspection || !state.builder || incompleteEscalation.reason !== "undeclared-builder-delta" || (inspection.errors || []).length) {
-      throw new Error("approve requires a preserved undeclared Builder delta with no completion-record errors");
-    }
-    const currentManifest = buildCandidateManifest(repo, changeDir, loaded.config, loaded.profile);
-    if (hashValue(currentManifest) !== hashValue(inspection.candidateManifest)) throw new Error("incomplete repair changed after inspection; reopen or regenerate the inspection");
-    const currentChanges = manifestDiff(state.builder.beforeManifest, currentManifest);
-    if (hashValue(currentChanges) !== hashValue(inspection.actual)) throw new Error("incomplete repair delta no longer matches the preserved inspection");
-    record.approvedUnexpectedPaths = (inspection.unexpected || []).map((row) => row.path);
-    state.decisions.push(record);
-    commitBuilderCompletion(state, inspection.completionRecord, currentManifest, currentChanges);
-    writeJson(path.join(cycleDir(changeDir, state), "builder-completion.json"), { ...inspection.completionRecord, approvedByDecision: record, actualChanges: currentChanges, candidateFingerprint: state.candidateFingerprint });
-    writeJson(path.join(cycleDir(changeDir, state), "candidate.json"), currentManifest);
-    return publishDecision({ approvedUnexpectedPaths: record.approvedUnexpectedPaths });
-  }
-
-  if (decision === "reject") {
-    if (!inspection || !state.builder) throw new Error("reject requires a preserved incomplete Builder repair");
-    state.decisions.push(record);
-    const currentManifest = buildCandidateManifest(repo, changeDir, loaded.config, loaded.profile);
-    if (hashValue(currentManifest) !== hashValue(state.builder.beforeManifest)) {
-      state.state = "needs-user";
-      state.nextAction = "revert-unapproved-builder-delta";
-      state.escalations.push({ at: record.at, reason: "rejected-builder-delta-awaiting-revert", resumeState: "builder-required", inspection: repoRelative(repo, inspectionPath) });
-    } else {
-      state.builder = null;
-      state.state = "builder-required";
-      state.nextAction = "record-builder-before";
-      state.inProgressStep = null;
-    }
-    return publishDecision();
-  }
-
   state.decisions.push(record);
   if (decision === "abandon") {
     if (state.state === "evaluator-running") {
@@ -2259,37 +1994,27 @@ async function actionDecide(context, decision, reason, hooks = {}) {
     state.inProgressStep = null;
   }
   else if (decision === "reopen") {
-    if (inspection && state.builder) {
-      const currentManifest = buildCandidateManifest(repo, changeDir, loaded.config, loaded.profile);
-      if (hashValue(currentManifest) !== hashValue(inspection.candidateManifest)) throw new Error("incomplete repair changed after inspection; regenerate the inspection before reopening");
-      state.candidateManifest = currentManifest;
-      state.candidateFingerprint = hashValue(currentManifest);
-      state.counters.fingerprintHistory.push(state.candidateFingerprint);
-    }
-    invalidateForFreshCritic(state);
-    state.state = "critic-required";
-    state.nextAction = "run-critic";
-    writeJson(path.join(cycleDir(changeDir, state), "candidate.json"), state.candidateManifest);
+    const evaluatorStep = `evaluator:${state.cycle}`;
+    state.completedSteps = (state.completedSteps || []).filter((step) => step !== evaluatorStep && !step.startsWith(`${evaluatorStep}:`));
+    state.evaluator = null;
+    state.state = "evaluator-required";
+    state.nextAction = "run-evaluator";
+    state.inProgressStep = null;
   }
   else {
     const latestEscalation = state.escalations[state.escalations.length - 1];
     const prior = latestEscalation && latestEscalation.resumeState ? latestEscalation : null;
     if (!prior) throw new Error("resume requires the current escalation to declare an exact resumeState; use reopen or abandon for uncertain work");
     if (state.state === "blocked-by-environment" && !["proof-environment-failure", "evaluator-invocation-failed"].includes(prior.reason)) {
-      throw new Error("blocked environment resume requires the latest exact proof or Evaluator environment escalation; use reopen for legacy/uncertain state");
-    }
-    if (prior && prior.reason === "rejected-builder-delta-awaiting-revert" && state.builder) {
-      const currentManifest = buildCandidateManifest(repo, changeDir, loaded.config, loaded.profile);
-      if (hashValue(currentManifest) !== hashValue(state.builder.beforeManifest)) throw new Error("rejected Builder delta is still present; revert it before resume");
-      state.builder = null;
+      throw new Error("blocked environment resume requires the latest exact proof or Evaluator environment escalation");
     }
     if (prior.reason === "proof-environment-failure") {
       const currentManifest = buildCandidateManifest(repo, changeDir, loaded.config, loaded.profile);
       if (hashValue(currentManifest) !== hashValue(state.candidateManifest) || prior.candidateFingerprint !== state.candidateFingerprint) {
-        throw new Error("candidate changed after proof environment failure; use reopen for a fresh Critic");
+        throw new Error("candidate changed after proof environment failure; restore the bound baseline and reset");
       }
       const currentPolicy = loaded.config.proofPolicies[prior.policyId];
-      if (!currentPolicy || hashValue(currentPolicy) !== prior.policySha256) throw new Error("proof policy changed after environment failure; use reopen for a fresh Critic");
+      if (!currentPolicy || hashValue(currentPolicy) !== prior.policySha256) throw new Error("proof policy changed after environment failure; restore the bound target/policy and reset");
       clearProofAttempt(state, prior.policyId);
       record.environmentRetry = { policyId: prior.policyId, policySha256: prior.policySha256, priorFailureAt: prior.at, executionStarted: prior.executionStarted !== false };
     }
@@ -2353,8 +2078,60 @@ async function actionRecoverPrevious(context, reason) {
     exitCode: 2,
     archive: repoRelative(context.repo, archive),
     possibleLostTransition: true,
-    errors: ["restored validated previous state; operator must inspect the possible lost transition before resume/reopen"],
+    errors: ["restored validated previous state; operator must inspect the possible lost transition before resume, reset, or abandon"],
   });
+}
+
+async function actionRestoreInvalidated(context, reason) {
+  const { repo, changeDir, loaded } = context;
+  const state = readState(changeDir);
+  if (!state || state.state !== "candidate-invalidated") throw new Error(`restore-invalidated requires candidate-invalidated state; current ${state ? state.state : "missing"}`);
+  const snapshot = state.builder && state.builder.beforeSnapshot;
+  const invalidatedObservation = state.builder && state.builder.invalidatedObservation;
+  if (!snapshot || !invalidatedObservation || state.builder.snapshotFinalizedAt) {
+    return resultFromState(state, {
+      status: "needs-user", exitCode: 2, attentionRequired: true, recoveryOwner: "human-or-forensics",
+      errors: ["exact pre-Builder bytes or the invalidation observation are unavailable; automatic recovery will not guess or overwrite"],
+    });
+  }
+  if (loaded.errors.length) {
+    return resultFromState(state, {
+      status: "agent-recovery-required", exitCode: 2, attentionRequired: false, recoveryOwner: "agent",
+      errors: ["repair the closure config/profile readback before byte restoration", ...loaded.errors],
+    });
+  }
+  const restored = restoreCandidateBaseline(repo, snapshot, invalidatedObservation);
+  if (!restored.ok) {
+    return resultFromState(state, {
+      status: "needs-user", exitCode: 2, attentionRequired: true, recoveryOwner: "human-or-forensics",
+      errors: [restored.reason], recoveryObservation: restored.observation || null,
+    });
+  }
+  const baseline = candidateBaselineManifest(state);
+  const current = buildCandidateManifest(repo, changeDir, loaded.config, loaded.profile);
+  if (!baseline || hashValue(current) !== hashValue(baseline)) {
+    return resultFromState(state, {
+      status: "needs-user", exitCode: 2, attentionRequired: true, recoveryOwner: "human-or-forensics",
+      requiredBaselineFingerprint: baseline ? hashValue(baseline) : null,
+      observedCandidateFingerprint: hashValue(current),
+      changedInputs: baseline ? manifestDiff(baseline, current) : [],
+      errors: ["declared Builder bytes were restored, but out-of-bound candidate inputs still differ; automatic recovery will not overwrite them"],
+    });
+  }
+  state.builder.restoredAt = new Date().toISOString();
+  state.builder.restoreReason = reason;
+  writeState(changeDir, state);
+  const reset = await actionReset(context, `agent-owned-candidate-recovery: ${reason}`, { source: "agent-owned-candidate-recovery" });
+  if ((reset.exitCode || 0) !== 0) return { ...reset, attentionRequired: false, recoveryOwner: "agent" };
+  discardCandidateSnapshot(repo, snapshot);
+  return {
+    ...reset,
+    status: "candidate-restored-and-reset",
+    attentionRequired: false,
+    recoveryOwner: "agent",
+    restoredPaths: restored.restoredPaths,
+    nextAction: "prepare-fresh-candidate",
+  };
 }
 
 function resetSourceManifest(files) {
@@ -2420,7 +2197,7 @@ function pendingResetResult(changeDir) {
 }
 
 async function actionReset(context, reason, hooks = {}) {
-  const { repo, changeDir } = context;
+  const { repo, changeDir, loaded } = context;
   const files = closurePaths(changeDir);
   let journal = null;
   if (fs.existsSync(files.resetJournal)) {
@@ -2431,6 +2208,27 @@ async function actionReset(context, reason, hooks = {}) {
   } else {
     const state = readState(changeDir);
     if (!state || !TERMINAL_STATES.has(state.state)) throw new Error(`reset requires terminal state; current ${state ? state.state : "missing"}`);
+    if (state.state !== "candidate-ready") {
+      if (loaded.errors.length) {
+        return resultFromState(state, {
+          status: state.state,
+          exitCode: 2,
+          errors: ["cannot verify baseline restoration while closure config or acceptance profile is invalid", ...loaded.errors],
+        });
+      }
+      const baseline = candidateBaselineManifest(state);
+      const current = buildCandidateManifest(repo, changeDir, loaded.config, loaded.profile);
+      if (!baseline || hashValue(current) !== hashValue(baseline)) {
+        return resultFromState(state, {
+          status: state.state,
+          exitCode: 2,
+          requiredBaselineFingerprint: baseline ? hashValue(baseline) : null,
+          observedCandidateFingerprint: hashValue(current),
+          changedInputs: baseline ? manifestDiff(baseline, current) : [],
+          errors: ["restore the pre-candidate baseline before reset; reset cannot promote non-ready bytes into a fresh lineage"],
+        });
+      }
+    }
     const stamp = new Date().toISOString().replace(/[-:.]/g, "");
     const resetId = `${stamp}-${crypto.randomBytes(4).toString("hex")}`;
     journal = {
@@ -2439,9 +2237,10 @@ async function actionReset(context, reason, hooks = {}) {
       status: "copying",
       createdAt: new Date().toISOString(),
       reason,
-      source: "explicit-cli-operator",
+      source: hooks.source || "explicit-cli-operator",
       priorState: state.state,
       candidateFingerprint: state.candidateFingerprint,
+      baselineFingerprint: candidateBaselineManifest(state) ? hashValue(candidateBaselineManifest(state)) : null,
       archiveName: resetId,
       stagingName: `.reset-${resetId}.tmp`,
       sourceManifest: resetSourceManifest(files),
@@ -2522,6 +2321,7 @@ async function main() {
   else if (args.action === "check") result = await actionCheck(context);
   else if (args.action === "decide") result = await actionDecide(context, args.value, args.reason);
   else if (args.action === "recover-previous") result = await actionRecoverPrevious(context, args.reason);
+  else if (args.action === "restore-invalidated") result = await actionRestoreInvalidated(context, args.reason);
   else if (args.action === "reset") result = await actionReset(context, args.reason);
   else throw new Error(`unsupported closure action ${args.action}`);
   emit(result, args);
@@ -2543,6 +2343,7 @@ module.exports = {
   SCHEMA_SHA256,
   STATE_KEYS,
   actionDecide,
+  actionRestoreInvalidated,
   actionReset,
   actionRunProofs,
   buildCandidateManifest,
@@ -2554,12 +2355,9 @@ module.exports = {
   isAutoProtectedChange,
   inspectStateFile,
   manifestDiff,
-  evaluateLoopSafety,
-  evaluateConfiguredLoopLimit,
   evaluateWallClockLimit,
   ensureProofFailureFinding,
   evidenceIntegrityMismatches,
-  normalizedFindingSignature,
   policyPathOverlap,
   policyDependencyClosure,
   policyDependsOn,

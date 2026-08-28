@@ -1,4 +1,4 @@
 interface:
   display_name: "SDD Apply"
-  short_description: "Implement SDD tasks with evidence"
-  default_prompt: "Apply a recorded SDD change in narrow slices: define the proof path before coding, make the smallest code change, run the proof signal, record evidence, and stop on drift."
+  short_description: "Implement RED -> GREEN -> CLEAN slices"
+  default_prompt: "Apply a recorded SDD change in narrow RED -> GREEN -> CLEAN slices. Capture exact declared-path bytes before RED. On directional failure, invalidate and restore the Candidate automatically, then continue the same delegated goal with a distinct strategy; ask the user only for authority, outcome/hard-constraint, irreversible external-effect, or unsafe-byte decisions."

@@ -101,7 +101,8 @@ v0.3 adds one cross-cutting question to the eight mechanisms:
 The answer is a responsibility layer:
 
 1. Record meaningful choices in a decision ownership ledger.
-2. Route hard high-risk decisions to the user.
+2. Make hard high-risk triggers must-read; route only user/shared authority or
+   work outside the ready delegation to the user.
 3. Collapse low-risk agent-owned detail only after it remains auditable.
 4. Use a trust checkpoint before archive or handoff when confidence matters.
 
@@ -125,7 +126,9 @@ Capability work stays inside responsibility routing:
 2. Preserve parked directions as parked, not as failures.
 3. Bind important claims to an evidence contract before treating them as supported.
 4. Label qualitative review evidence by source and coverage limit.
-5. Route high-risk mainline choices to the user instead of hiding them as agent preference.
+5. Make high-risk mainline choices visible; route user-owned choices to the
+   user while allowing explicitly delegated, reversible choices to remain
+   Agent-owned.
 
 This is "wings" on top of rails, not a replacement for rails. A better answer that loses ownership, evidence boundaries, or archive truth is still drift.
 
@@ -248,7 +251,11 @@ Before agreement:
 
 ### Mechanism
 
-Produce one minimal unit of work, run the nearest credible observable check, and record the result before moving on. If the output reveals the intent was wrong or incomplete, stop and update the intent instead of silently widening the work.
+Produce one minimal unit as RED -> GREEN -> CLEAN: bind a credible observable
+check, build one coherent candidate, remove superseded paths, rerun the same
+check, and only then record completion. If the output reveals the intent or
+proof was wrong, invalidate the candidate and restore its baseline before
+revising intent; do not widen intent to preserve implementation.
 
 This prevents execution drift: production changes the target, but the record still claims the original target was followed.
 
@@ -256,8 +263,9 @@ This prevents execution drift: production changes the target, but the record sti
 
 `steadyspec-apply` first prepares a machine-bound checkpoint that preserves the
 current dirty-work inventory. Before each consequential slice it binds a
-`grounding-slice-plan.json`, then makes the minimal implementation, runs the
-proof, and reconciles every actual path delta in `evidence.md`. A post-checkpoint
+`grounding-slice-plan.json`, then builds one coherent implementation, runs the
+proof, removes superseded or parallel paths, reruns the same proof, and
+reconciles every actual path delta in `evidence.md`. A post-checkpoint
 source edit is an implementation candidate, not retroactive proof that the
 original source lock was stale. An unplanned surface, novelty, owner/dependency
 move, compatibility delta, or parallel truth/path concern enters
@@ -270,10 +278,34 @@ During production:
 1. Work in small units.
 2. Attach each unit to an observable check.
 3. Record pass, fail, fallback, or blocked explicitly.
-4. Compare the actual changed surface with the grounded slice plan; do not let
+4. Treat test count as irrelevant to coverage. A completion check must reach
+   the real entry point and reject a plausible wrong shortcut.
+5. CLEAN each unit before completion: one authoritative path, no superseded
+   candidate, no unplanned persistent concept.
+6. Compare the actual changed surface with the grounded slice plan; do not let
    a complete-looking evidence record launder an unplanned structure.
-5. Stop and re-ground when the check shows the intent or grounded structure
-   needs revision.
+7. Allow at most one strictly local repair. A directional correction or second
+   failure invalidates the candidate; restore the baseline and rebuild.
+
+### Composition Rule
+
+The older mechanisms remain useful inside this lifecycle, but none of them owns
+the right to keep a failed candidate alive. Grounding binds responsibility and
+planned structure before edits. Cross-review and Critic contribute findings.
+Closure may execute the one bounded local repair and bind its proof/Evaluator
+evidence. Assurance invalidates downstream claims when a binding changes. A
+finding, human decision, fresh hash, or more complete record may change what is
+known; it cannot authorize patching the same invalidated candidate. Restore its
+baseline first, then either reuse the unchanged target for a fresh candidate or
+revise the target through propose.
+
+Invalidating a candidate rejects one attempted means; it does not cancel the
+authorized outcome. When exact local bytes can be restored safely, restoration,
+proof repair, repository investigation, and a directionally distinct rebuild
+remain Agent-owned and continue without another human prompt. Human attention
+is reserved for changing the outcome or hard constraints, exercising authority,
+accepting irreversible external effects, or resolving bytes that cannot be
+distinguished without risking someone else's work.
 
 ## 5. Output-Vs-Intent Review
 
@@ -300,8 +332,9 @@ Before accepting output:
 3. Mark evidence gaps separately from defects.
 4. Do not treat fallback as proof.
 5. Count repository-fact questions, repository-fact rescues, and major
-   structural resets. Any non-zero count blocks the claimed first-direction
-   Grounding Match instead of being rewritten as ordinary iteration.
+   structural resets. Any non-zero count excludes a first-direction-prevention
+   claim, but does not permanently fail a restored and freshly proven CLEAN
+   candidate.
 6. A complete and credible packet does not prove semantic correctness,
    prevention, or effectiveness.
 

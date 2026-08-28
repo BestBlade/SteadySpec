@@ -26,7 +26,7 @@ The trust checkpoint for SteadySpec v0.3. This skill is an orchestration of prim
 5. Any v0.4 capability-lane artifacts: direction map, selection findings, evidence contract, mainline decision section, parked directions, rejected directions, and source labels for qualitative evidence.
 6. Any cross-agent review artifacts under `cross-agent/`, especially `run.json`, `raw.md`, and `moderation.md`.
 7. If `.steadyspec/closure.json` exists, the acceptance profile,
-   `closure/state.json`, current cycle records, and `steadyspec closure
+   `closure/state.json`, current Candidate records, and `steadyspec closure
    --change <change-id-or-path> --check --json` output.
 8. For Level 2-3, `grounding.md`, `grounding-lock.json`, the fingerprinted
    `grounding-state.json`, every `## Grounding Reconciliation` row, and the
@@ -68,10 +68,11 @@ human named by an authority record.
 Assess Grounding Match separately from Intent Match and Evidence Credibility.
 Run `steadyspec grounding check --change <repo-relative-change-path> --phase verify --json`
 for Level 2-3 and stop on non-zero. A pass requires a fingerprint-valid
-`reconciled` state, machine-matching per-path evidence, zero unresolved
-parallel/owner/dependency/compatibility concerns, and concrete Grounding Outcome
-observations. Compilation or behavior GREEN does not override a structural
-mismatch.
+`reconciled` state, machine-matching per-path evidence, one authoritative
+candidate path, zero unresolved superseded/parallel/owner/dependency/
+compatibility concerns, no unplanned persistent concepts, and concrete
+Grounding Outcome observations. Compilation or behavior GREEN does not
+override a structural mismatch.
 
 Record these metrics as observations, not self-awarded success points:
 
@@ -82,12 +83,12 @@ Record these metrics as observations, not self-awarded success points:
 - major structural reset count: whole-direction/file revert, owner relocation,
   or removal of a new parallel abstraction/pipeline;
 
-Any non-zero metric blocks Grounding Match for the claimed
-first-direction result. Preserve a `legacy-prevention-gap` when applicable; an
-honest correction record is valuable telemetry but is not proof that the gate
-prevented the mistake. The claim boundary must explicitly say packet
-completeness does not prove semantic correctness, causality, or general
-effectiveness.
+These counts are telemetry, not permanent failure of a later clean candidate.
+Any non-zero metric excludes a first-direction-prevention claim. After the
+rejected candidate is restored away and a fresh candidate reaches CLEAN with
+current proof, Grounding Match may pass for that current candidate while the
+claim boundary preserves the reset. Packet completeness still does not prove
+semantic correctness, causality, or general effectiveness.
 
 ### Gate 2: evidence credibility
 
@@ -97,6 +98,11 @@ For each completed slice, compare the proof signal to the claim it supports.
 - Manual checks must name who/what observed them.
 - Fallback is residual risk, not proof.
 - Missing proof is a gap even if the implementation looks plausible.
+- A same-session unit test, fixture, schema check, or self-authored validator is
+  construction feedback unless it also exercises the real entry point and
+  rejects a plausible wrong shortcut. Test count is not coverage.
+- If the proof's coverage limit intersects Authorized Outcome or a Hard
+  Constraint, verification is incomplete rather than pass-with-caveat.
 
 If all slices are already complete and the runtime supports it, verify-flow may use the apply workflow's `mode: "verify"` behavior to re-run proof signals without implementing new code.
 
@@ -120,15 +126,17 @@ Interpret the JSON rather than prose or exit code alone:
 | `builder-required` / `builder-in-progress` | Complete only the fingerprint-bound Builder slice; never infer completion after interruption. |
 | `proofs-required` | Run only operator-declared policies through `steadyspec closure --run-proofs`. |
 | `evaluator-required` | Run a fresh Evaluator bound to both printed fingerprints and import its structured verdict. |
-| `stale` | Run `--prepare`; do not reuse prior proof or verdict evidence. |
-| `needs-user` / `blocked-by-environment` / `non-convergent` | STOP automation and surface the recorded decision, environment, or progress boundary. |
+| `candidate-invalidated` | Run `steadyspec closure --restore-invalidated --reason <agent-recovery-reason> --json`. Exact safe restoration and atomic reset are Agent-owned; automatically continue the goal with a fresh Candidate. Do not approve, reopen, or patch the rejected bytes. |
+| `stale` | Re-run only the requested evidence stage; candidate-byte drift is `candidate-invalidated`. |
+| `needs-user` / `blocked-by-environment` / `non-convergent` | Stop for the user only when `attentionRequired=true` identifies authority, irreversible risk, or an unsafe indistinguishable byte boundary. Otherwise keep the recovery Agent-owned and continue automatically. |
 | no closure config | Continue ordinary verify and state that closure was not opted in. |
 
-Auto mode may route repeated low-risk Builder/proof/Evaluator turns, but it may
-not narrow requirements, change proof strategy, accept user-visible semantic
-changes, reset/abandon evidence, or convert consensus into truth. Preserve every
-cycle and its residual unknowns in the trust checkpoint. A non-ready closure
-state blocks an `archive` recommendation without erasing partial progress.
+Auto mode may route one low-risk Builder repair followed by proof/Evaluator. It
+may not narrow requirements, change proof strategy, accept undeclared or
+user-visible semantic changes, reset/abandon evidence, or convert consensus into
+truth. Any follow-up failure invalidates the Candidate. Preserve its findings
+and residual unknowns in the trust checkpoint; do not use them as authority for
+another patch. A non-ready closure state blocks an `archive` recommendation.
 
 If the v0.4 capability lane exists, also check:
 
@@ -221,9 +229,14 @@ an automatic retry signal.
 Review the decision ledger and risk routing:
 
 - Every meaningful decision has owner, risk level, risk basis, reversibility, proof signal, override path, alternatives, and status.
-- Hard high-risk triggers from `ARTIFACT_CONTRACT.md` are not downgraded by agent judgment.
-- Any low-risk agent-owned decision that should be medium/high or user-owned is a misclassification.
-- User-owned decisions are confirmed or listed as pending.
+- Hard high-risk triggers from `ARTIFACT_CONTRACT.md` are not downgraded by
+  Agent judgment and remain must-read.
+- A high-risk trigger may remain Agent-owned when ready Delegated Decisions
+  explicitly cover reversible work. `high` alone is not a pending user decision.
+- Any low-risk classification that should be medium/high, or Agent ownership
+  that crosses the delegation/authority boundary, is a misclassification.
+- Actual user/shared decisions are confirmed or listed as pending; mechanical
+  classification repair remains Agent-owned.
 
 ### Gate 4: debt and fallback visibility
 
@@ -307,6 +320,8 @@ The verb's report contains:
 - **Evidence gaps** and proof claims that are too broad
 - **Capability lane credibility** (mainline support / parked directions / qualitative evidence limits, when applicable)
 - **Pending user-owned decisions**
+- **Continuation routing** (`attentionRequired`, `continuationOwner`, and one
+  exact recommended next action; Agent-owned recovery auto-continues)
 - **Handoff snapshot path** if generated
 
 ## Failure modes (consult while running)
@@ -316,7 +331,9 @@ The verb's report contains:
 - **FM-authority-equals-truth:** a human-owned decision proves who was
   authorized to decide, not that the decision was factually or technically
   correct. Keep both authority and evidence checks.
-- **FM-risk-rubberstamp:** do not accept agent-owned low-risk classification for a hard high-risk trigger.
+- **FM-risk-rubberstamp:** do not accept low-risk classification for a hard
+  high-risk trigger, but do not convert risk visibility into fake human
+  ownership when ready delegation covers reversible technical work.
 - **FM-clean-handoff:** handoff must preserve debt, fallback, drift, and pending decisions instead of making the state look cleaner than it is.
 - **FM-mainline-unsupported:** a mainline decision is not credible just because work happened nearby. The evidence must name and support the actual claim, with limits.
 - **FM-grounding-packet-as-delivery:** complete grounding/reconciliation files

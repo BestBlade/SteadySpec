@@ -81,8 +81,8 @@ change incompatibly under a new `protocolVersion`.
 
 ## Source-only install
 
-SteadySpec `0.8.0-dev.1` is a source-only real-work candidate and is **not
-published to the npm registry**. Do not run a
+SteadySpec `0.9.0` is a source-only pre-1.0 release and is **not published to
+the npm registry**. Do not run a
 registry install or `npx steadyspec`; an unqualified registry package is not a
 supported distribution of this project. Install only from the official source
 repository, pinned to a trusted tag or commit.
@@ -99,7 +99,7 @@ git rev-parse HEAD
 node --version  # must be 18 or newer
 npm test        # direct CLI smoke only
 npm pack
-npm install --global .\steadyspec-0.8.0-dev.1.tgz
+npm install --global .\steadyspec-0.9.0.tgz
 steadyspec --help
 ```
 
@@ -124,6 +124,31 @@ SteadySpec files, runtime/substrate selection is ambiguous, or `--force` would
 be required. Agent-assisted installation is not a second opaque installer.
 
 Auto-detects `.claude/` or `.codex/` in your project. Pass `--runtime claude` or `--runtime codex` to override. If both `openspec/` and `docs/changes/` exist, init prompts which substrate is canonical (`--substrate openspec` or `--substrate docs` to bypass the prompt). For docs-mode projects, `init` also installs a structural contract and templates under `.steadyspec/substrates/docs/`.
+
+## Automatic Candidate recovery inside apply
+
+A plain apply delegation defaults to sticky `auto`: the Agent does not ask again
+between slices or after an ordinary implementation failure. Before RED, apply
+captures exact bytes (including pre-existing dirty bytes) or absence for every
+declared implementation file. The local transaction lives under the Git-ignored
+`.steadyspec/runtime/candidate-recovery/` directory.
+
+The workflow owns this lifecycle; these commands are mainly diagnostics and
+recovery primitives:
+
+```bash
+steadyspec candidate start --change <change-path> --slice <id> --path <exact-file> --json
+steadyspec candidate commit --change <change-path> --slice <id> --json
+steadyspec candidate invalidate --change <change-path> --slice <id> --reason <reason> --json
+steadyspec candidate restore --change <change-path> --slice <id> --json
+steadyspec candidate finalize --change <change-path> --slice <id> --json
+```
+
+After safe restoration, `attentionRequired=false` means the Agent rebuilds with
+a distinct strategy and the delegated goal remains active. Human attention is
+required only for authority/outcome changes, irreversible external effects, or
+an unsafe byte boundary. This transaction restores declared local file bytes;
+it does not undo network/database effects or prove the implementation correct.
 
 ## Optional v0.6 closure under verify
 
@@ -164,7 +189,7 @@ whose `expectedRunDir` stays inside the governed change directory:
   "schemaVersion": 1,
   "candidateFingerprint": "sha256:<current-candidate>",
   "evidenceBundleFingerprint": "sha256:<current-evidence-bundle>",
-  "invocationId": "cycle-003-evaluator-1",
+  "invocationId": "candidate-001-evaluator-1",
   "reviewer": "claude",
   "transport": "steadyspec-cross-review",
   "expectedRunDir": ".meta/changes/<change>/cross-agent/<new-run-dir>"
@@ -182,6 +207,7 @@ steadyspec closure --change <change> --run-proofs --json
 steadyspec closure --change <change> --evaluator-start <record.json> --json
 # Launch exactly the recorded reviewer/transport into expectedRunDir.
 steadyspec closure --change <change> --import-evaluator <evaluate-run-dir> --json
+steadyspec closure --change <change> --restore-invalidated --reason <agent-recovery-reason> --json
 steadyspec closure --change <change> --status --json
 steadyspec closure --change <change> --check --json
 ```
@@ -196,25 +222,28 @@ Interpret the JSON `state` and `action`, not exit code or prose alone:
 | `evaluator-required` | Write and import the matching evaluator-start record before starting transport. |
 | `evaluator-running` | Inspect the exact `expectedRunDir`; do not duplicate the invocation. Import that run or let a human explicitly reopen/abandon. |
 | `candidate-ready` | Continue the ordinary human trust checkpoint; this is bounded readiness, not acceptance. |
-| `needs-user` | Scope, authority, evidence, or semantic choice requires a human decision. |
+| `candidate-invalidated` | The Agent runs exact `--restore-invalidated`; safe byte restoration and atomic reset continue the goal with a fresh Candidate. The rejected bytes cannot be approved or reopened. |
+| `needs-user` | Stop for a human only when `attentionRequired=true` identifies authority, irreversible risk, or an unsafe byte boundary. |
 | `blocked-by-environment` | Repair transport/runtime prerequisites; do not reinterpret missing output. |
-| `non-convergent` | Inspect recurrence/progress/limits and let the human decide whether to reopen. |
-| `stale` | Candidate or evidence identity changed; prepare or rerun the requested stage. |
+| `non-convergent` | Stop the candidate; inspect the recorded Evaluator or wall-clock boundary. |
+| `stale` | Bound evidence identity changed; rerun only the requested evidence stage. Candidate-byte changes use `candidate-invalidated`. |
 
-For an inspected incomplete Builder delta, the human may choose `approve`,
-`reject`, or `reopen`; approval still requires fresh proofs and evaluation.
-Other human stops use a fingerprint-bound reason:
+Human decisions cannot legalize an undeclared delta or continue an invalidated
+Candidate. `resume` is limited to an exact environment failure; `reopen` is
+limited to an interrupted Evaluator whose Candidate bytes are unchanged. It
+returns only to `evaluator-required`; it does not reopen Critic or Builder:
 
 ```bash
-steadyspec closure --change <change> --decide approve --reason "<why the inspected incomplete delta is authorized>" --json
-steadyspec closure --change <change> --decide reject --reason "<why the inspected incomplete delta is rejected>" --json
-steadyspec closure --change <change> --decide reopen --reason "<why this remains authorized>" --json
+steadyspec closure --change <change> --decide resume --reason "<environment recovery>" --json
+steadyspec closure --change <change> --decide reopen --reason "<interrupted Evaluator recovery>" --json
 steadyspec closure --change <change> --decide abandon --reason "<why work stops>" --json
 steadyspec closure --change <change> --recover-previous --reason "<corrupt-primary inspection>" --json
-steadyspec closure --change <change> --reset --reason "<new lineage reason>" --json
+steadyspec closure --change <change> --restore-invalidated --reason "<agent recovery reason>" --json
+steadyspec closure --change <change> --reset --reason "<baseline restored; new lineage reason>" --json
 ```
 
-`auto` mode reduces repeated low-risk direction turns; it does not authorize
+`auto` mode may perform one low-risk repair turn and automatically restores a
+failed Candidate before starting a fresh lineage; it does not authorize
 requirement narrowing, proof-strategy changes, public/high-risk semantics,
 acceptance, merge, or release. Every `candidate-ready` verdict remains bounded
 machine evidence for human audit, with context limits and residual unknowns.

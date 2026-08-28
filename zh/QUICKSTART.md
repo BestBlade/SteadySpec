@@ -67,7 +67,7 @@ protocol/schema/conformance 在 1.0 前都是实验性表面，可能通过新�
 
 ## 安装
 
-`0.8.0-dev.1` 是用于真实工作的源码候选，**没有发布到 npm registry**。
+`0.9.0` 是 1.0 前的源码发布，**没有发布到 npm registry**。
 不要运行 registry 安装，也不要使用 `npx steadyspec`。只从官方 GitHub
 仓库取得源码并固定到可信 commit，然后验证、打包并安装本地 tarball：
 
@@ -81,7 +81,7 @@ git rev-parse HEAD
 node --version  # 必须为 18 或更高
 npm test        # 只做 CLI 入口 smoke
 npm pack
-npm install --global .\steadyspec-0.8.0-dev.1.tgz
+npm install --global .\steadyspec-0.9.0.tgz
 steadyspec --help
 ```
 
@@ -99,6 +99,27 @@ SteadySpec 文件、runtime/substrate 冲突或需要 `--force` 时，必须停�
 交给人确认，不能把 Agent 辅助安装变成另一条不透明通道。
 
 会自动检测你项目里的 `.claude/` 或 `.codex/`。传 `--runtime claude` 或 `--runtime codex` 手动指定。如果同时有 `openspec/` 和 `docs/changes/`，init 会问你哪个是正式介质（`--substrate openspec` 或 `--substrate docs` 可跳过提问）。docs 模式项目还会安装 `.steadyspec/substrates/docs/` 下的结构契约和模板。
+
+## apply 内部的自动 Candidate 恢复
+
+普通的 apply 委托默认使用粘性的 `auto`：切片之间或普通实现失败后不会再次询问
+人。RED 之前，apply 会为每个已声明实现文件保存精确字节（包括原有脏字节）或
+“不存在”；本地事务位于 Git 忽略的
+`.steadyspec/runtime/candidate-recovery/`。
+
+生命周期由 workflow 驱动；下面主要是诊断与恢复原语：
+
+```bash
+steadyspec candidate start --change <change-path> --slice <id> --path <exact-file> --json
+steadyspec candidate commit --change <change-path> --slice <id> --json
+steadyspec candidate invalidate --change <change-path> --slice <id> --reason <reason> --json
+steadyspec candidate restore --change <change-path> --slice <id> --json
+steadyspec candidate finalize --change <change-path> --slice <id> --json
+```
+
+安全恢复后，`attentionRequired=false` 表示 Agent 必须换一种策略继续，已委托 goal
+仍然有效。只有授权/结果变化、不可逆外部副作用或不安全字节边界才交给人。这个
+事务只恢复已声明的本地文件字节，不撤销网络/数据库副作用，也不证明实现正确。
 
 ## 可选的 v0.6 verify 闭环
 
@@ -130,7 +151,7 @@ steadyspec closure --change <change-id-or-path> --status --json
   "schemaVersion": 1,
   "candidateFingerprint": "sha256:<current-candidate>",
   "evidenceBundleFingerprint": "sha256:<current-evidence-bundle>",
-  "invocationId": "cycle-003-evaluator-1",
+  "invocationId": "candidate-001-evaluator-1",
   "reviewer": "claude",
   "transport": "steadyspec-cross-review",
   "expectedRunDir": ".meta/changes/<change>/cross-agent/<new-run-dir>"
@@ -147,6 +168,7 @@ steadyspec closure --change <change> --run-proofs --json
 steadyspec closure --change <change> --evaluator-start <record.json> --json
 # 仅按记录的 reviewer/transport 启动，并写入 expectedRunDir。
 steadyspec closure --change <change> --import-evaluator <evaluate-run-dir> --json
+steadyspec closure --change <change> --restore-invalidated --reason <agent-recovery-reason> --json
 ```
 
 判断下一步时看 JSON 的 `state` 和 `action`，不能只看退出码或自然语言：
@@ -159,23 +181,24 @@ steadyspec closure --change <change> --import-evaluator <evaluate-run-dir> --jso
 | `evaluator-required` | 先写入并导入匹配的 evaluator-start 记录，然后才能启动传输。 |
 | `evaluator-running` | 只检查精确的 `expectedRunDir`，不得重复启动；导入该运行，或由人明确 reopen/abandon。 |
 | `candidate-ready` | 进入普通的人类信任检查点；这是有界就绪，不是接受。 |
-| `needs-user` | 范围、授权、证据或语义选择必须由人决定。 |
+| `candidate-invalidated` | Agent 执行精确的 `--restore-invalidated`；安全字节恢复与原子 reset 后，用新 Candidate 继续 goal。失效字节不能被批准或 reopen。 |
+| `needs-user` | 只有 `attentionRequired=true` 指向授权、不可逆风险或不安全字节边界时才停下来找人。 |
 | `blocked-by-environment` | 修复传输或运行环境，不得改写缺失输出的含义。 |
-| `non-convergent` | 检查复发、进度和限额，由人决定是否 reopen。 |
-| `stale` | 候选或证据身份已经变化，按 action 重做对应阶段。 |
+| `non-convergent` | 停止候选，检查记录的 Evaluator 或 wall-clock 边界。 |
+| `stale` | 绑定的证据身份变化，只重跑指定证据阶段；候选字节变化使用 `candidate-invalidated`。 |
 
-显式决策和恢复操作都需要理由，并保留 lineage：
+人的决定不能把未声明 delta 合法化，也不能继续失效候选。`resume` 只用于精确环境失败，`reopen` 只用于候选字节未变的中断 Evaluator；它只回到 `evaluator-required`，不会重新打开 Critic 或 Builder：
 
 ```bash
-steadyspec closure --change <change> --decide approve --reason "<批准已检查的不完整修复>" --json
-steadyspec closure --change <change> --decide reject --reason "<拒绝已检查的不完整修复>" --json
-steadyspec closure --change <change> --decide reopen --reason "<继续授权的理由>" --json
+steadyspec closure --change <change> --decide resume --reason "<环境恢复理由>" --json
+steadyspec closure --change <change> --decide reopen --reason "<中断 Evaluator 恢复理由>" --json
 steadyspec closure --change <change> --decide abandon --reason "<停止工作的理由>" --json
 steadyspec closure --change <change> --recover-previous --reason "<检查损坏主状态>" --json
-steadyspec closure --change <change> --reset --reason "<开启新 lineage 的理由>" --json
+steadyspec closure --change <change> --restore-invalidated --reason "<Agent 恢复理由>" --json
+steadyspec closure --change <change> --reset --reason "<已恢复基线；开启新 lineage 的理由>" --json
 ```
 
-`auto` 也只能处理配置允许的低风险切片。范围变化、需求缩减、公共/安全/数据等高风险语义、proof 策略变化、证据缺口、环境失败、无法收敛和残余未知仍归人。`candidate-ready` 不是接受、合并、归档、发布或真理。v0.6 closure 的运行边界仍是 Windows 单用户；当前 dev0.8 候选的有界结果见 [v0.8 候选证据](../release-evidence/v0.8.0/README.md)，它不替代失败回放的关闭、精确远端 SHA 的 Windows/Linux CI、tag、GitHub Release 或人的发布决定。
+`auto` 也只能执行一次配置允许的低风险修正。范围变化、需求缩减、公共/安全/数据等高风险语义、proof 策略变化、证据缺口、环境失败、无法收敛和残余未知仍归人。`candidate-ready` 不是接受、合并、归档、发布或真理。v0.6 closure 的运行边界仍是 Windows 单用户；当前 v0.9 源码发布的有界结果见 [EVIDENCE.md](EVIDENCE.md)，它不替代端到端宿主执行、精确远端 SHA 的 Windows/Linux CI、tag、GitHub Release 或人的发布决定。
 
 ## 五个动词
 

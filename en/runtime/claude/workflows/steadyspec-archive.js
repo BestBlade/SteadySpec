@@ -141,7 +141,6 @@ function archiveGroundingTrustErrors(trustCheckpoint) {
   if (trust.groundingMatch !== 'pass') errors.push(`grounding-match-${trust.groundingMatch || 'missing'}`)
   for (const key of ['repositoryFactQuestionCount', 'repositoryFactRescueCount', 'majorStructuralResetCount']) {
     if (!Number.isInteger(outcome[key]) || outcome[key] < 0) errors.push(`grounding-outcome-${key}-invalid`)
-    else if (outcome[key] > 0) errors.push(`grounding-outcome-${key}-nonzero`)
   }
   if (!String(outcome.outcomeEvidence || '').trim()) errors.push('grounding-outcome-evidence-missing')
   if (!String(outcome.claimBoundary || '').trim()) errors.push('grounding-outcome-claim-boundary-missing')
@@ -202,10 +201,6 @@ function authorityRefParts(value) {
 
 function concreteAuthorityRef(value) {
   return authorityRefParts(value) !== null
-}
-
-function docsProposalSchemaPrefix(substrate) {
-  return substrate === "docs" ? "schemaVersion: 2\n\n" : ""
 }
 
 function canonicalActiveChangePath(value) {
@@ -340,32 +335,6 @@ function archiveDelegationGate(boundary, trustCheckpoint) {
   return { gateFailed: delegationErrors.length > 0 || trustErrors.length > 0, delegationErrors, trustErrors, trust }
 }
 
-function finalizeDelegationCheckpoint(initialErrors, checkpoint) {
-  const next = {
-    ...checkpoint,
-    pendingUserDecisions: [...(checkpoint.pendingUserDecisions || [])],
-    evidenceGaps: [...(checkpoint.evidenceGaps || [])],
-  }
-  const gateValues = [next.intentMatch, next.delegationReview, next.evidenceCredibility, next.riskRoutingReview, next.debtFallbackVisibility]
-  const hardBlocked = gateValues.some((value) => value === "blocked" || value === "misclassified")
-  const pendingDecision = next.pendingUserDecisions.length > 0
-  const gateFailed = (initialErrors || []).length > 0 || hardBlocked || pendingDecision
-  if (gateFailed) {
-    if ((initialErrors || []).length > 0) {
-      next.intentMatch = "blocked"
-      next.delegationReview = "blocked"
-    }
-    const reOpen = (initialErrors || []).length > 0 || [next.intentMatch, next.delegationReview, next.riskRoutingReview].some((value) => value === "blocked" || value === "misclassified")
-    next.recommendedNext = reOpen ? "re-open-intent" : "stop"
-    const reason = `Trust gate failed: ${[...(initialErrors || []), ...(hardBlocked ? ["blocked-or-misclassified-trust-dimension"] : []), ...(pendingDecision ? ["pending-user-decision"] : [])].join(", ")}.`
-    if (!next.pendingUserDecisions.includes(reason)) next.pendingUserDecisions.push(reason)
-  } else if (next.recommendedNext === "archive" && gateValues.some((value) => value !== "pass")) {
-    next.recommendedNext = "continue"
-    const reason = "Archive was withheld because every persisted trust dimension must pass; gaps remain visible."
-    if (!next.evidenceGaps.includes(reason)) next.evidenceGaps.push(reason)
-  }
-  return { gateFailed, checkpoint: next }
-}
 // END DELEGATION GATE PURE
 
 // BEGIN DELEGATION ARTIFACT CHECK
@@ -598,10 +567,12 @@ const CLOSURE_GATE_SCHEMA = {
     action: { type: 'string' },
     candidateFingerprint: { type: 'string' },
     evidenceBundleFingerprint: { type: 'string' },
+    attentionRequired: { type: 'boolean' },
+    recoveryOwner: { type: 'string' },
     errors: { type: 'array', items: { type: 'string' } },
     residualUnknowns: { type: 'array', items: { type: 'string' } },
   },
-  required: ['enabled', 'status', 'action', 'errors', 'residualUnknowns'],
+  required: ['enabled', 'status', 'action', 'attentionRequired', 'recoveryOwner', 'errors', 'residualUnknowns'],
 }
 
 // BEGIN CROSS REVIEW PREFLIGHT PURE
@@ -996,15 +967,6 @@ function combineCrossReviewObservations(plan, parsedObservations) {
   return crossReviewResult(policy.readiness, policy.claimAllowed, plan.configMode === "gated" && !["ready", "ready-with-warning", "not-required"].includes(policy.readiness), policy.action, { ...policy, warnings, errors, traces })
 }
 
-function crossReviewVerifyDecision(preflight, recommendedNext) {
-  if (preflight.readiness === "needs-user") return { recommendedNext: "stop", evidenceCredibility: "blocked", gap: "cross-review-needs-user" }
-  if (["moderation-required", "invalid"].includes(preflight.readiness)) return { recommendedNext: "stop", evidenceCredibility: "blocked", gap: `cross-review-${preflight.readiness}` }
-  if (preflight.mustStopArchive || !preflight.claimAllowed && preflight.readiness === "claim-blocked") {
-    return { recommendedNext: recommendedNext === "archive" ? "continue" : recommendedNext, evidenceCredibility: "gap", gap: `cross-review-${preflight.readiness}` }
-  }
-  return { recommendedNext, evidenceCredibility: null, gap: null }
-}
-
 const CROSS_REVIEW_CLAIM_BEGIN = "<!-- steadyspec:cross-review-claim:v1:begin -->"
 const CROSS_REVIEW_CLAIM_END = "<!-- steadyspec:cross-review-claim:v1:end -->"
 
@@ -1154,7 +1116,7 @@ function renderArchiveDocument(composition, allowedSourceRefs, facts, claimBlock
   if (!Array.isArray(facts.humanDecisionRecordPaths) || facts.humanDecisionRecordPaths.some((value) => !archiveSourceRefSafe(value) || !allowed.has(value))) return { ok: false, errors: ["archive-human-decision-source-invalid"], markdown: "" }
   if (countKeys.some((key) => !Number.isInteger(facts[key]) || facts[key] < 0)) return { ok: false, errors: ["archive-fact-count-invalid"], markdown: "" }
   if (facts.groundingMatch !== 'pass') return { ok: false, errors: ["archive-grounding-match-not-pass"], markdown: "" }
-  if (groundingCountKeys.some((key) => !Number.isInteger(groundingOutcome[key]) || groundingOutcome[key] !== 0)) return { ok: false, errors: ["archive-grounding-outcome-count-invalid"], markdown: "" }
+  if (groundingCountKeys.some((key) => !Number.isInteger(groundingOutcome[key]) || groundingOutcome[key] < 0)) return { ok: false, errors: ["archive-grounding-outcome-count-invalid"], markdown: "" }
   if (!String(groundingOutcome.outcomeEvidence || '').trim()) return { ok: false, errors: ["archive-grounding-outcome-incomplete"], markdown: "" }
   if (!String(groundingOutcome.claimBoundary || '').trim()) return { ok: false, errors: ["archive-grounding-claim-boundary-missing"], markdown: "" }
   const sections = composition.sections
@@ -1632,24 +1594,30 @@ const closureGate = await agent(
    CHANGE: ${archivePathPlan.activeRoot}
 
    If ${root}/.steadyspec/closure.json does not exist, return enabled=false,
-   status="not-enabled", action="ordinary-archive-gates", empty errors and
+   status="not-enabled", action="ordinary-archive-gates",
+   attentionRequired=false, recoveryOwner="agent", and empty errors and
    residualUnknowns. If it exists, run:
    steadyspec closure --change ${archivePathPlan.activeRoot} --check --json
 
    Parse JSON stdout even on non-zero exit. Return bounded status/state, next
-   action, fingerprints, errors, and residual unknowns. Do not run or repair the
-   closure loop from archive.`,
+   action, attentionRequired, recoveryOwner, fingerprints, errors, and residual
+   unknowns. Do not run or repair the closure candidate from archive.`,
   { label: 'closure-archive-gate', phase: 'Gather', schema: CLOSURE_GATE_SCHEMA },
 )
 
 if (closureGate.enabled && closureGate.status !== 'candidate-ready') {
   log(`CLOSURE STOP: ${closureGate.status}${closureGate.state ? `/${closureGate.state}` : ''}; ${closureGate.action}`)
+  const attentionRequired = closureGate.attentionRequired === true
   return {
     changeId,
     gate: 'closure',
-    status: 'blocked',
+    status: attentionRequired ? 'needs-user' : 'verify-required',
+    attentionRequired,
+    continuationOwner: attentionRequired ? 'human' : 'agent',
     closure: closureGate,
-    recommendedNext: 'Return to /steadyspec:verify and follow the recorded closure next action.',
+    recommendedNext: attentionRequired
+      ? 'Resolve only the recorded authority, irreversible-risk, or unsafe-byte boundary; archive remains closed.'
+      : `AUTO-CONTINUE /steadyspec:verify ${changeId} and follow the exact Closure recovery action without asking the user.`,
   }
 }
 

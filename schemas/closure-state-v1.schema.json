@@ -31,7 +31,7 @@
       "enum": [
         "idle", "critic-required", "builder-required", "builder-in-progress",
         "proofs-required", "evaluator-required", "evaluator-running",
-        "candidate-ready", "fix-required", "needs-user",
+        "candidate-ready", "candidate-invalidated", "needs-user",
         "blocked-by-environment", "non-convergent", "abandoned"
       ]
     },

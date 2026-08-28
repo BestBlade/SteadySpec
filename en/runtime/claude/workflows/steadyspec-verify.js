@@ -88,10 +88,6 @@ function concreteAuthorityRef(value) {
   return authorityRefParts(value) !== null
 }
 
-function docsProposalSchemaPrefix(substrate) {
-  return substrate === "docs" ? "schemaVersion: 2\n\n" : ""
-}
-
 function canonicalActiveChangePath(value) {
   const raw = String(value || "")
   if (!raw || raw !== raw.trim() || raw.includes("\\") || raw.startsWith("/") || /^[A-Za-z]:/.test(raw)) return null
@@ -206,24 +202,6 @@ function delegationGateErrors(boundary, requireReady) {
   return [...new Set(errors)]
 }
 
-function archiveDelegationGate(boundary, trustCheckpoint) {
-  const delegationErrors = delegationGateErrors(boundary, true)
-  const trust = trustCheckpoint && typeof trustCheckpoint === "object"
-    ? trustCheckpoint
-    : { present: false, delegationReview: "missing", recommendedNext: "missing", sourcePath: "" }
-  const trustErrors = []
-  if (trust.present !== true) trustErrors.push("trust-checkpoint-missing")
-  for (const [field, value] of Object.entries({
-    "intent-match": trust.intentMatch,
-    "delegation-review": trust.delegationReview,
-    "evidence-credibility": trust.evidenceCredibility,
-    "risk-routing-review": trust.riskRoutingReview,
-    "debt-fallback-visibility": trust.debtFallbackVisibility,
-  })) if (value !== "pass") trustErrors.push(`${field}-${value || "missing"}`)
-  if (trust.recommendedNext !== "archive") trustErrors.push(`trust-recommended-next-${trust.recommendedNext || "missing"}`)
-  return { gateFailed: delegationErrors.length > 0 || trustErrors.length > 0, delegationErrors, trustErrors, trust }
-}
-
 function finalizeDelegationCheckpoint(initialErrors, checkpoint) {
   const next = {
     ...checkpoint,
@@ -231,18 +209,18 @@ function finalizeDelegationCheckpoint(initialErrors, checkpoint) {
     evidenceGaps: [...(checkpoint.evidenceGaps || [])],
   }
   const gateValues = [next.intentMatch, next.delegationReview, next.evidenceCredibility, next.riskRoutingReview, next.debtFallbackVisibility]
-  const hardBlocked = gateValues.some((value) => value === "blocked" || value === "misclassified")
+  const blockedDimensions = gateValues.some((value) => value === "blocked" || value === "misclassified")
   const pendingDecision = next.pendingUserDecisions.length > 0
-  const gateFailed = (initialErrors || []).length > 0 || hardBlocked || pendingDecision
+  const missingAuthorityBoundary = (initialErrors || []).length > 0
+  const gateFailed = missingAuthorityBoundary || blockedDimensions || pendingDecision
   if (gateFailed) {
-    if ((initialErrors || []).length > 0) {
+    if (missingAuthorityBoundary) {
       next.intentMatch = "blocked"
       next.delegationReview = "blocked"
     }
-    const reOpen = (initialErrors || []).length > 0 || [next.intentMatch, next.delegationReview, next.riskRoutingReview].some((value) => value === "blocked" || value === "misclassified")
-    next.recommendedNext = reOpen ? "re-open-intent" : "stop"
-    const reason = `Trust gate failed: ${[...(initialErrors || []), ...(hardBlocked ? ["blocked-or-misclassified-trust-dimension"] : []), ...(pendingDecision ? ["pending-user-decision"] : [])].join(", ")}.`
-    if (!next.pendingUserDecisions.includes(reason)) next.pendingUserDecisions.push(reason)
+    next.recommendedNext = missingAuthorityBoundary || pendingDecision ? "re-open-intent" : "continue"
+    const reason = `Trust gate failed: ${[...(initialErrors || []), ...(blockedDimensions ? ["blocked-or-misclassified-trust-dimension"] : []), ...(pendingDecision ? ["pending-user-decision"] : [])].join(", ")}.`
+    if (!next.evidenceGaps.includes(reason)) next.evidenceGaps.push(reason)
   } else if (next.recommendedNext === "archive" && gateValues.some((value) => value !== "pass")) {
     next.recommendedNext = "continue"
     const reason = "Archive was withheld because every persisted trust dimension must pass; gaps remain visible."
@@ -456,7 +434,6 @@ function groundingOutcomeGateErrors(groundingRequired, checkpoint) {
   ]
   for (const key of metricKeys) {
     if (!Number.isInteger(outcome[key]) || outcome[key] < 0) errors.push(`grounding-outcome-${key}-invalid`)
-    else if (outcome[key] > 0) errors.push(`grounding-outcome-${key}-nonzero`)
   }
   if (!String(outcome.outcomeEvidence || '').trim()) errors.push('grounding-outcome-evidence-missing')
   if (!String(outcome.claimBoundary || '').trim()) errors.push('grounding-outcome-claim-boundary-missing')
@@ -474,9 +451,9 @@ function applyGroundingCheckpointRouting(groundingRequired, checkpoint) {
   if (!groundingRequired) next.groundingMatch = 'gap'
   else if (errors.length > 0) next.groundingMatch = 'blocked'
   if (next.groundingMatch === 'blocked') {
-    next.recommendedNext = 'stop'
+    next.recommendedNext = 'continue'
     const reason = `Grounding Match blocked: ${errors.join(', ') || 'declared-grounding-blocker'}.`
-    if (!next.pendingUserDecisions.includes(reason)) next.pendingUserDecisions.push(reason)
+    if (!next.evidenceGaps.includes(reason)) next.evidenceGaps.push(reason)
   } else if (next.groundingMatch !== 'pass' && next.recommendedNext === 'archive') {
     next.recommendedNext = 'continue'
     const reason = 'Archive was withheld because Grounding Match is not pass.'
@@ -508,8 +485,11 @@ const CLOSURE_STATUS_SCHEMA = {
     evidenceBundleFingerprint: { type: 'string' },
     errors: { type: 'array', items: { type: 'string' } },
     residualUnknowns: { type: 'array', items: { type: 'string' } },
+    attentionRequired: { type: 'boolean' },
+    recoveryOwner: { type: 'string' },
+    recoveryPerformed: { type: 'boolean' },
   },
-  required: ['enabled', 'status', 'action', 'errors', 'residualUnknowns'],
+  required: ['enabled', 'status', 'action', 'errors', 'residualUnknowns', 'attentionRequired', 'recoveryOwner', 'recoveryPerformed'],
 }
 
 // BEGIN CROSS REVIEW PREFLIGHT PURE
@@ -913,37 +893,6 @@ function crossReviewVerifyDecision(preflight, recommendedNext) {
   return { recommendedNext, evidenceCredibility: null, gap: null }
 }
 
-const CROSS_REVIEW_CLAIM_BEGIN = "<!-- steadyspec:cross-review-claim:v1:begin -->"
-const CROSS_REVIEW_CLAIM_END = "<!-- steadyspec:cross-review-claim:v1:end -->"
-
-function buildCrossReviewArchiveClaimBlock(preflight, claimRequired) {
-  if (claimRequired && (!preflight || !preflight.claimAllowed || !preflight.runJson)) {
-    return { ok: false, reason: "required-cross-review-claim-not-ready", envelope: null, markdown: "" }
-  }
-  const included = claimRequired === true
-  const envelope = {
-    schemaVersion: 1,
-    claimType: "steadyspec.cross-review.readiness",
-    included,
-    readiness: included ? preflight.readiness : "not-claimed",
-    runJson: included ? preflight.runJson : null,
-    authority: "auxiliary-evidence-only",
-  }
-  if (included && (!["ready", "ready-with-warning"].includes(envelope.readiness) || !crossReviewRunJsonIdentity(envelope.runJson).ok)) {
-    return { ok: false, reason: "required-cross-review-claim-envelope-invalid", envelope: null, markdown: "" }
-  }
-  const markdown = [
-    CROSS_REVIEW_CLAIM_BEGIN,
-    "## Cross-Review Claim",
-    `- Claim Type: ${envelope.claimType}`,
-    `- Included: ${included ? "yes" : "no"}`,
-    `- Readiness: ${envelope.readiness}`,
-    `- Run JSON: ${envelope.runJson === null ? "None" : JSON.stringify(envelope.runJson)}`,
-    "- Authority: Auxiliary review evidence only; not human acceptance, truth, merge, or release authority.",
-    CROSS_REVIEW_CLAIM_END,
-  ].join("\n")
-  return { ok: true, reason: included ? "claim-bound-to-exact-trace" : "claim-not-included", envelope, markdown }
-}
 // END CROSS REVIEW PREFLIGHT PURE
 
 // BEGIN EVIDENCE CONTINUITY PURE
@@ -1111,21 +1060,6 @@ function renderGroundingReconciliationRows(rows) {
   return `\n## Grounding Reconciliation\n\n| ${GROUNDING_RECONCILIATION_HEADER.join(' | ')} |\n|---|---|---|---|---|---|---|\n${rendered}\n`
 }
 
-function upsertGroundingReconciliation(text, incomingRows, sliceId) {
-  const existing = parseGroundingReconciliationRows(text).filter(row => row.Slice !== sliceId)
-  const marker = '## Grounding Reconciliation'
-  const raw = String(text || '')
-  const start = raw.indexOf(marker)
-  let without = raw
-  if (start >= 0) {
-    const remainder = raw.slice(start + marker.length)
-    const next = remainder.search(/^## /m)
-    const end = next >= 0 ? start + marker.length + next : raw.length
-    without = `${raw.slice(0, start).trimEnd()}\n\n${raw.slice(end).trimStart()}`.trimEnd()
-  }
-  return `${without}${renderGroundingReconciliationRows([...existing, ...incomingRows])}\n`
-}
-
 function parsePreservedEvidence(text, view) {
   const pattern = /<!-- steadyspec-preserved-evidence-json-v1 ([\s\S]*?) -->/g
   for (const match of text.matchAll(pattern)) {
@@ -1248,42 +1182,6 @@ function normalizeEvidenceDocument(source) {
   return view
 }
 
-function normalizeEvidenceEntry(entry) {
-  const normalized = {
-    sliceIndex: String(entry && entry.sliceIndex !== undefined ? entry.sliceIndex : "").trim(),
-    behavior: String(entry && entry.behavior !== undefined ? entry.behavior : ""),
-  }
-  for (const field of EVIDENCE_REQUIRED_FIELDS) {
-    normalized[field] = String(entry && entry[field] !== undefined ? entry[field] : "")
-  }
-  return normalized
-}
-
-function evidenceObjectsEqual(left, right, fields) {
-  return fields.every((field) => String(left[field]) === String(right[field]))
-}
-
-function mergeEvidenceEvents(existing, incoming, fields, keyFields, conflicts, kind) {
-  const result = existing.map((entry) => ({ ...entry }))
-  let changed = false
-  for (const raw of incoming || []) {
-    const event = {}
-    for (const field of fields) event[field] = String(raw && raw[field] !== undefined ? raw[field] : "")
-    if (fields.some((field) => !event[field])) {
-      conflicts.push({ kind: `${kind}-invalid`, event })
-      continue
-    }
-    const found = result.find((entry) => keyFields.every((field) => entry[field] === event[field]))
-    if (!found) {
-      result.push(event)
-      changed = true
-    } else if (!evidenceObjectsEqual(found, event, fields)) {
-      conflicts.push({ kind: `${kind}-conflict`, key: keyFields.map((field) => event[field]).join("|") })
-    }
-  }
-  return { result, changed }
-}
-
 function renderEvidenceSlice(entry) {
   return `## Slice ${entry.sliceIndex}: ${encodeEvidenceCell(entry.behavior)}
 
@@ -1371,74 +1269,6 @@ ${renderPreservedEvidence(view.preservedSources || [])}
 `
 }
 
-function mergeEvidenceDocument(view, newEntries, newDriftEvents, newReSliceEvents, changeIdOverride) {
-  const conflicts = [...(view.conflicts || [])]
-  if ((view.blockingErrors || []).length > 0) {
-    return { ok: false, changed: false, text: null, conflicts: [...conflicts, ...view.blockingErrors.map((reason) => ({ kind: "source-blocked", reason }))], view }
-  }
-  const slices = (view.slices || []).map((entry) => ({ ...entry }))
-  let changed = false
-  const sliceFields = ["behavior", ...EVIDENCE_REQUIRED_FIELDS]
-  for (const rawEntry of newEntries || []) {
-    const entry = normalizeEvidenceEntry(rawEntry)
-    if (!entry.sliceIndex || !entry.behavior || EVIDENCE_REQUIRED_FIELDS.some((field) => !entry[field])
-        || !EVIDENCE_RESULT_VALUES.includes(entry.result)) {
-      conflicts.push({ kind: "slice-invalid", sliceIndex: entry.sliceIndex || "unknown" })
-      continue
-    }
-    const existing = slices.find((candidate) => candidate.sliceIndex === entry.sliceIndex)
-    if (!existing) {
-      slices.push(entry)
-      changed = true
-    } else if (!evidenceObjectsEqual(existing, entry, sliceFields)) {
-      conflicts.push({ kind: "slice-conflict", sliceIndex: entry.sliceIndex })
-    }
-  }
-  const drift = mergeEvidenceEvents(
-    view.driftEvents || [],
-    newDriftEvents || [],
-    ["timestamp", "slice", "type", "action"],
-    ["timestamp", "slice", "type"],
-    conflicts,
-    "drift-event",
-  )
-  const reSlice = mergeEvidenceEvents(
-    view.reSliceEvents || [],
-    newReSliceEvents || [],
-    ["timestamp", "slice", "type", "risk", "owner", "impact"],
-    ["timestamp", "slice", "type"],
-    conflicts,
-    "re-slice-event",
-  )
-  changed = changed || drift.changed || reSlice.changed
-  if (conflicts.length > 0) return { ok: false, changed: false, text: null, conflicts, view }
-  const mergedView = {
-    ...view,
-    slices,
-    driftEvents: drift.result,
-    reSliceEvents: reSlice.result,
-    conflicts: [],
-  }
-  const changeIdMatch = String(view.sourceText || "").match(/^# Evidence Record:\s*(.+)$/m)
-  const changeId = changeIdOverride || (changeIdMatch ? changeIdMatch[1].trim() : "change")
-  const text = renderEvidenceDocument(mergedView, changeId)
-  const normalizedMergedView = normalizeEvidenceDocument({
-    path: view.sourcePath || "evidence.md",
-    status: "present",
-    content: text,
-    complete: true,
-    truncated: false,
-    readError: "",
-  })
-  return {
-    ok: true,
-    changed: changed || text !== String(view.sourceText || ""),
-    text,
-    conflicts: [],
-    view: normalizedMergedView,
-  }
-}
-
 function evidenceVerificationPolicy(view) {
   if ((view.blockingErrors || []).length > 0 || ["unreadable", "unknown"].includes(view.sourceStatus)) {
     return { evidenceCredibility: "blocked", archiveAllowed: false, requiredNext: "stop", gaps: [...(view.gaps || []), ...(view.blockingErrors || [])] }
@@ -1478,38 +1308,6 @@ function evidenceVerificationPolicy(view) {
   return { evidenceCredibility: "pass", archiveAllowed: true, requiredNext: "archive", gaps: [] }
 }
 
-function applyEvidenceRouting(sliceResults, pendingSliceCount, processedSliceCount, stopRequested, docsStatus, mergedEvidencePolicy) {
-  const results = (sliceResults || []).map((entry) => String(entry && entry.proofResult || ""))
-  const invalidResults = results.filter((result) => !EVIDENCE_RESULT_VALUES.includes(result))
-  const nonPassingCount = results.filter((result) => result !== "pass").length
-  const remainingCount = Math.max(0, Number(pendingSliceCount || 0) - Number(processedSliceCount || 0) + nonPassingCount)
-  if (invalidResults.length > 0) return { route: "stop", reason: "invalid-proof-result", remainingCount }
-  if (stopRequested || results.some((result) => result === "fail" || result === "drift")) {
-    return { route: "stop", reason: stopRequested ? "stop-requested" : "non-passing-proof", remainingCount }
-  }
-  if (mergedEvidencePolicy && mergedEvidencePolicy.requiredNext === "stop") {
-    return { route: "stop", reason: "merged-evidence-not-archive-ready", remainingCount }
-  }
-  if (docsStatus === "fail") return { route: "continue", reason: "docs-check-failed", remainingCount }
-  if (results.some((result) => result === "fallback")) return { route: "continue", reason: "fallback-is-not-proof", remainingCount }
-  if (results.some((result) => result === "blocked")) return { route: "continue", reason: "blocked-proof", remainingCount }
-  if (remainingCount > 0) return { route: "continue", reason: "remaining-slices", remainingCount }
-  if (!mergedEvidencePolicy || mergedEvidencePolicy.archiveAllowed !== true) {
-    return {
-      route: mergedEvidencePolicy && mergedEvidencePolicy.requiredNext === "stop" ? "stop" : "continue",
-      reason: "merged-evidence-not-archive-ready",
-      remainingCount,
-    }
-  }
-  if (results.length > 0 && results.every((result) => result === "pass")) {
-    return { route: "archive", reason: "all-applicable-proofs-pass", remainingCount: 0 }
-  }
-  return { route: "continue", reason: "no-current-proof-results", remainingCount }
-}
-
-function evidenceReadbackMatches(intended, actual) {
-  return typeof intended === "string" && typeof actual === "string" && intended === actual
-}
 // END EVIDENCE CONTINUITY PURE
 
 const changeId = args.changeId || args.id || args._ || ''
@@ -1645,19 +1443,29 @@ const evidenceView = normalizeEvidenceDocument(context.evidenceSource)
 const evidencePolicy = evidenceVerificationPolicy(evidenceView)
 
 const closure = await agent(
-  `Inspect the optional SteadySpec v0.6 closure lane without editing files.
+  `Inspect the optional SteadySpec closure lane and perform only its exact
+   Agent-owned invalidated-Candidate recovery when available.
 
    PROJECT ROOT: ${projectRoot}
    CHANGE: ${activeIdentity.activeRoot}
 
    If ${projectRoot}/.steadyspec/closure.json does not exist, return
    enabled=false, status="not-enabled", action="ordinary-verify", empty errors
-   and residualUnknowns. If it exists, run:
+   and residualUnknowns, attentionRequired=false, recoveryOwner="agent", and
+   recoveryPerformed=false. If it exists, run:
    steadyspec closure --change ${activeIdentity.activeRoot} --check --json
 
-   Parse JSON stdout even when the command exits non-zero. Return its bounded
-   status/state/action/fingerprints/errors/residualUnknowns. Do not run Critic,
-   Builder, proofs, Evaluator, reset, or decisions in this inspection step.`,
+   Parse JSON stdout even when the command exits non-zero. If and only if the
+   result is candidate-invalidated with action
+   restore-candidate-baseline-then-reset, immediately run exactly:
+   steadyspec closure --change ${activeIdentity.activeRoot} --restore-invalidated --reason verify-agent-owned-candidate-recovery --json
+   Parse and return that final result with recoveryPerformed=true. This command
+   restores bound bytes and atomically archives/resets Closure state; do not
+   manually edit files. In every other state run no second command. Return the
+   bounded status/state/action/fingerprints/errors/residualUnknowns plus
+   attentionRequired and recoveryOwner; default old needs-user results to
+   attentionRequired=true and other old results to false. Do not run Critic,
+   Builder, proofs, Evaluator, arbitrary reset, or decisions here.`,
   { label: 'closure-status', phase: 'Gather', schema: CLOSURE_STATUS_SCHEMA },
 )
 
@@ -1738,23 +1546,31 @@ let checkpoint = await agent(
    1. Output-vs-authorized-outcome and hard-constraints: pass/gap/blocked.
    2. Grounding Match: pass/gap/blocked, separate from Intent Match and Evidence
       Credibility. It cannot pass when the contract is not activated, the state
-      is not reconciled, a parallel path/owner/dependency/compatibility concern
-      remains, or a repository-fact question, repository-fact rescue, or major
-      structural reset count is non-zero. Compilation and ordinary behavior
-      proof cannot override this.
+      is not reconciled, a parallel or superseded candidate path remains, or an
+      owner/dependency/compatibility concern remains. Inspect the current
+      candidate for one authoritative path and unplanned persistent concepts;
+      compilation and ordinary behavior proof cannot override this.
    3. Delegation review: pass/misclassified/blocked. Confirm changed
       assumptions/means stayed inside Delegated Decisions and every
       consequential challenge has a recorded owner/resolution. A missing or
       non-ready boundary, or unauthorized purpose/constraint change, is blocked.
    4. Evidence credibility: pass/gap/blocked. Do not treat fallback as proof.
    5. Risk routing review: pass/misclassified/blocked. Hard high-risk triggers
-      from ARTIFACT_CONTRACT.md cannot be downgraded by agent judgment.
+       from ARTIFACT_CONTRACT.md cannot be downgraded by Agent judgment and
+       remain must-read. `high` alone is not a pending user decision: reversible
+       work explicitly covered by ready Delegated Decisions may remain
+       Agent-owned. List a pending user decision only for user/shared ownership,
+       an outcome/hard-constraint or undelegated acceptance/risk decision, or an
+       irreversible external effect.
    6. Debt/fallback visibility: pass/gap/blocked.
    7. Return Grounding Outcome with non-negative integer counts for repository-
       fact questions, repository-fact rescues, and major structural resets.
-      Count documented events; do not infer success from zero. Cite outcome
-      evidence and state explicitly that packet completeness does not prove
-      semantic correctness, causality, or general effectiveness.
+      Counts are telemetry, not permanent candidate failure. A non-zero reset
+      excludes a first-direction-prevention claim, but a restored and freshly
+      proven CLEAN candidate may still pass Grounding Match. State that limit in
+      claimBoundary. Count documented events; do not infer success from zero.
+      Cite outcome evidence and state explicitly that packet completeness does
+      not prove semantic correctness, causality, or general effectiveness.
    8. Recommend exactly one next safest action:
       continue, archive, handoff, re-open-intent, or stop.
 
@@ -1771,7 +1587,7 @@ if (closure.enabled && closure.status !== 'candidate-ready') {
     ...(checkpoint.evidenceGaps || []),
     `Opted-in closure is ${closure.status}${closure.state ? `/${closure.state}` : ''}; next action is ${closure.action}.`,
   ]
-  checkpoint.recommendedNext = ['needs-user', 'blocked-by-environment', 'non-convergent'].includes(closure.status) ? 'stop' : 'continue'
+  checkpoint.recommendedNext = closure.attentionRequired === true ? 'stop' : 'continue'
 }
 
 if (evidencePolicy.evidenceCredibility !== 'pass') {
@@ -1951,9 +1767,34 @@ if (docsCheck) {
   log(`  docs check verify: ${docsCheck.status}${docsCheck.summary ? ` - ${docsCheck.summary}` : ''}`)
 }
 
+const verifyBlocked = delegationGate.gateFailed || groundingGate.gateFailed
+  || checkpoint.recommendedNext === 'stop' || writeGateErrors.length > 0
+const closureContinuationRequired = closure.enabled && closure.status !== 'candidate-ready'
+const attentionRequired = closure.attentionRequired === true
+  || crossReviewPreflight.readiness === 'needs-user'
+  || (checkpoint.pendingUserDecisions || []).length > 0
+  || (delegationGate.gateFailed && initialDelegationErrors.length > 0)
+const continuationOwner = attentionRequired ? 'human' : 'agent'
+const recommendedNext = attentionRequired
+  ? 'Resolve only the recorded authority, risk, or unsafe-byte decision; do not delegate repository mechanics back to the user.'
+  : closure.recoveryPerformed
+    ? `AUTO-CONTINUE /steadyspec:apply ${changeId}: Closure restored and reset the rejected Candidate; start a fresh strategy.`
+    : closureContinuationRequired
+      ? `AUTO-CONTINUE /steadyspec:verify ${changeId}: follow Closure action ${closure.action}.`
+      : verifyBlocked
+        ? `AUTO-CONTINUE ${changeId}: repair the recorded Grounding, evidence, or write/readback blocker, then rerun verify.`
+        : checkpoint.recommendedNext === 'archive'
+          ? `/steadyspec:archive ${changeId}`
+          : checkpoint.recommendedNext === 'continue'
+            ? `AUTO-CONTINUE /steadyspec:apply ${changeId}`
+            : checkpoint.recommendedNext
+
 return {
   changeId: context.changeId,
-  status: delegationGate.gateFailed || groundingGate.gateFailed || checkpoint.recommendedNext === 'stop' || writeGateErrors.length > 0 ? 'blocked' : 'verified',
+  status: verifyBlocked ? (attentionRequired ? 'needs-user' : 'agent-recovery-required') : closureContinuationRequired ? 'continuation-required' : 'verified',
+  attentionRequired,
+  continuationOwner,
+  recommendedNext,
   checkpoint,
   activeIdentity,
   writeGateErrors,

@@ -7,21 +7,13 @@ const { checkDelegationArtifacts, checkDocsChange } = require("./docs-check")
 
 const SCHEMA_VERSION = 1
 const CONTRACT_VERSION = 1
-const KINDS = new Set(["intent-expansion", "archive-finalize"])
+const KINDS = new Set(["archive-finalize"])
 const DECISIONS = new Set(["approve-exact-transaction", "cancel"])
-const INTENT_FIELDS = new Set([
-  "boundary.inScope",
-  "boundary.outOfScope",
-  "nonGoals",
-  "stopConditions",
-  "evidenceRequired",
-])
 const HASH_PATTERN = /^sha256:[a-f0-9]{64}$/
 const DECISION_ID_PATTERN = /^[a-f0-9]{32}$/
 const WINDOWS_RESERVED = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i
 const WINDOWS_ILLEGAL = /[<>:"|?*]/
 const UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060\u2066-\u2069\ufeff]/
-const UNSAFE_MULTILINE_TEXT = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060\u2066-\u2069\ufeff]/
 
 class TransactionError extends Error {
   constructor(code, message, status = "invalid", exitCode = 2) {
@@ -279,71 +271,6 @@ function resolveChange(repo, changeArg) {
   return { id, rootPath: resolved.canonical, full: resolved.full }
 }
 
-function deriveFieldSection(before, fieldId, anchors) {
-  const lines = []
-  let offset = 0
-  while (offset < before.length) {
-    const newline = before.indexOf(0x0a, offset)
-    const end = newline === -1 ? before.length : newline + 1
-    const raw = before.subarray(offset, newline === -1 ? before.length : newline)
-    const line = assertUtf8(raw.length && raw[raw.length - 1] === 0x0d ? raw.subarray(0, -1) : raw, "proposal line")
-    lines.push({ start: offset, end, text: line })
-    offset = end
-  }
-  const matches = []
-  for (let index = 0; index < lines.length; index += 1) {
-    if (anchors.includes(lines[index].text)) matches.push({ index, anchor: lines[index].text })
-  }
-  if (matches.length !== 1) throw new TransactionError("INTENT_FIELD", `${fieldId} must have exactly one recognized whole-line anchor`)
-  const selected = matches[0]
-  const heading = selected.anchor.match(/^(#{1,6})\s+/)
-  let end = before.length
-  for (let index = selected.index + 1; index < lines.length; index += 1) {
-    const candidate = lines[index].text
-    if (heading) {
-      const next = candidate.match(/^(#{1,6})\s+/)
-      if (next && next[1].length <= heading[1].length) { end = lines[index].start; break }
-    } else if (/^(?:#{1,2})\s+/.test(candidate) || /^(?:In scope|Out of scope):$/.test(candidate)) {
-      end = lines[index].start
-      break
-    }
-  }
-  return { start: lines[selected.index].start, contentStart: lines[selected.index].end, end, anchor: selected.anchor }
-}
-
-function countPreviewLines(text) {
-  if (!text) return 0
-  const matches = text.match(/(?:^|\n)/g)
-  return Math.max(1, matches ? matches.length - (text.endsWith("\n") ? 1 : 0) : 1)
-}
-
-function prefixPreviewLines(text, prefix) {
-  if (!text) return ""
-  const parts = text.match(/[^\r\n]*(?:\r\n|\n|$)/g).filter((value) => value.length > 0)
-  return parts.map((value) => `${prefix}${value}`).join("")
-}
-
-function exactIntentPreview(proposalPath, fieldId, section, relativeOffset, addition) {
-  const beforeText = assertUtf8(section, "preview before field")
-  const prefixText = assertUtf8(section.subarray(0, relativeOffset), "preview prefix")
-  const suffixText = assertUtf8(section.subarray(relativeOffset), "preview suffix")
-  const additionText = assertUtf8(addition, "preview addition")
-  const after = Buffer.concat([section.subarray(0, relativeOffset), addition, section.subarray(relativeOffset)])
-  const afterText = assertUtf8(after, "preview after field")
-  const beforeLines = countPreviewLines(beforeText)
-  const afterLines = countPreviewLines(afterText)
-  const unifiedDiffUtf8 = `--- a/${proposalPath}\n+++ b/${proposalPath}\n@@ -1,${beforeLines} +1,${afterLines} @@ ${fieldId}\n${prefixPreviewLines(prefixText, " ")}${prefixPreviewLines(additionText, "+")}${prefixPreviewLines(suffixText, " ")}`
-  return {
-    format: "steadyspec-exact-unified-insertion-v1",
-    fieldBeforeBase64: section.toString("base64"),
-    fieldAfterBase64: after.toString("base64"),
-    fieldBeforeUtf8: beforeText,
-    fieldAfterUtf8: afterText,
-    insertionOffsetWithinFieldByte: relativeOffset,
-    unifiedDiffUtf8,
-  }
-}
-
 function manifestFromDirectory(repo, relativeRoot) {
   const root = resolveRepoPath(repo, relativeRoot, { mustExist: true, type: "directory", label: "manifest root" })
   const entries = []
@@ -382,76 +309,6 @@ function expectedArchiveTarget(sourceRoot, substrate, changeId) {
   const base = builtIn[substrate] || (substrate === "custom" ? path.posix.dirname(sourceRoot) : null)
   if (!base || sourceRoot !== `${base}/${changeId}`) throw new TransactionError("ARCHIVE_SOURCE", "sourceRoot does not match the selected substrate/change identity")
   return `${base}/archive/${changeId}`
-}
-
-function prepareIntent(repo, change, request) {
-  exactKeys(request, ["schemaVersion", "proposalPath", "fieldId", "fieldSectionStartByte", "fieldSectionEndByte", "insertionOffsetByte", "additionBase64"], "intent request")
-  if (request.schemaVersion !== 1 || !INTENT_FIELDS.has(request.fieldId)) throw new TransactionError("INTENT_SCHEMA", "intent request schemaVersion/fieldId is invalid")
-  const proposal = resolveRepoPath(repo, request.proposalPath, { mustExist: true, type: "file", label: "proposalPath" })
-  if (proposal.canonical !== `${change.rootPath}/proposal.md`) throw new TransactionError("INTENT_CHANGE", "proposalPath must be the exact proposal.md of the active change")
-  const before = fs.readFileSync(proposal.full)
-  assertUtf8(before, "proposal")
-  const addition = parseBase64(request.additionBase64, "additionBase64")
-  const additionText = assertUtf8(addition, "addition")
-  if (UNSAFE_MULTILINE_TEXT.test(additionText)) throw new TransactionError("INTENT_ADDITION_TEXT", "addition contains unsafe control or directionality text")
-  for (const key of ["fieldSectionStartByte", "fieldSectionEndByte", "insertionOffsetByte"]) if (!Number.isSafeInteger(request[key]) || request[key] < 0) throw new TransactionError("INTENT_OFFSET", `${key} must be a non-negative safe integer`)
-  const start = request.fieldSectionStartByte
-  const end = request.fieldSectionEndByte
-  const offset = request.insertionOffsetByte
-  if (!(start < end && end <= before.length && offset >= start && offset <= end)) throw new TransactionError("INTENT_RANGE", "section and insertion byte ranges are invalid")
-  const anchors = {
-    "boundary.inScope": ["### In Scope", "In scope:"],
-    "boundary.outOfScope": ["### Out Of Scope", "### Out of Scope", "Out of scope:"],
-    nonGoals: ["## Non-Goals", "## Non Goals"],
-    stopConditions: ["## Stop Conditions"],
-    evidenceRequired: ["## Evidence Required", "## Evidence Required For Completion"],
-  }[request.fieldId]
-  const derived = deriveFieldSection(before, request.fieldId, anchors)
-  if (start !== derived.start || end !== derived.end || offset < derived.contentStart || offset > derived.end) throw new TransactionError("INTENT_FIELD", "request section/offset must exactly stay inside the code-derived declared field")
-  const section = before.subarray(start, end)
-  if (offset > 0 && before[offset - 1] !== 0x0a) throw new TransactionError("INTENT_LINE_BOUNDARY", "insertion offset must be a whole-line boundary inside the declared field")
-  if (addition[addition.length - 1] !== 0x0a) throw new TransactionError("INTENT_ADDITION_LINE", "addition must end at a complete line boundary")
-  const beforeHasCrlf = before.includes(Buffer.from("\r\n"))
-  if (beforeHasCrlf && /(^|[^\r])\n/.test(additionText)) throw new TransactionError("INTENT_LINE_ENDING", "addition must preserve CRLF line endings")
-  if (!beforeHasCrlf && additionText.includes("\r\n")) throw new TransactionError("INTENT_LINE_ENDING", "addition must preserve LF line endings")
-  const after = Buffer.concat([before.subarray(0, offset), addition, before.subarray(offset)])
-  assertUtf8(after, "proposal after-image")
-  const exactPreview = exactIntentPreview(proposal.canonical, request.fieldId, section, offset - start, addition)
-  return {
-    bindingPayload: {
-      proposalPath: proposal.canonical,
-      sourceFileSha256: sha256(before),
-      sourceFileBytes: before.length,
-      fieldId: request.fieldId,
-      fieldSectionStartByte: start,
-      fieldSectionEndByte: end,
-      fieldSectionSha256: sha256(section),
-      insertionOffsetByte: offset,
-      additionBase64: request.additionBase64,
-      additionSha256: sha256(addition),
-      additionBytes: addition.length,
-      afterFileSha256: sha256(after),
-      afterFileBytes: after.length,
-    },
-    preview: {
-      type: "exact-insertion",
-      proposalPath: proposal.canonical,
-      fieldId: request.fieldId,
-      insertionOffsetByte: offset,
-      beforeSha256: sha256(before),
-      afterSha256: sha256(after),
-      additionBase64: request.additionBase64,
-      additionUtf8: additionText,
-      exactUnifiedPreview: exactPreview,
-      semanticBoundary: "A human must decide whether this exact insertion is expansion rather than narrowing; the helper proves byte preservation only.",
-    },
-    expectedPostconditions: {
-      proposalSha256: sha256(after),
-      proposalBytes: after.length,
-      oldBytesPreserved: true,
-      onlyBoundInsertion: true,
-    },
-  }
 }
 
 function prepareArchive(repo, change, request) {
@@ -626,12 +483,12 @@ function outputForPending(repo, pending, status = "needs-user", action = "record
 }
 
 function prepare(repo, args) {
-  if (!KINDS.has(args.kind || "")) throw new TransactionError("KIND", "--kind must be intent-expansion or archive-finalize")
+  if (!KINDS.has(args.kind || "")) throw new TransactionError("KIND", "--kind must be archive-finalize")
   if (!args.request) throw new TransactionError("REQUEST", "prepare requires --request")
   const change = resolveChange(repo, args.change)
   const requestFile = resolveRepoPath(repo, args.request, { mustExist: true, type: "file", label: "request" })
   const requestRead = readStrictJson(requestFile.full, "transaction request")
-  const prepared = args.kind === "intent-expansion" ? prepareIntent(repo, change, requestRead.value) : prepareArchive(repo, change, requestRead.value)
+  const prepared = prepareArchive(repo, change, requestRead.value)
   const runtime = runtimeIdentity()
   const repository = repoIdentity(repo)
   const binding = {
@@ -727,19 +584,13 @@ function validateJournal(value, pending) {
   if (!sameCanonical(value.runtimeIdentity, pending.runtimeIdentity)) throw new TransactionError("JOURNAL_RUNTIME", "commit journal runtime identity differs from pending", "replay-conflict", 3)
   const operation = pending.binding.operation
   const cancelled = value.status === "cancelled" && value.phase === "cancelled"
-  const expectedWorkPaths = cancelled ? {} : pending.kind === "intent-expansion"
-    ? intentWorkPaths(operation, pending.decisionId)
-    : archiveWorkPaths(operation, pending.decisionId)
-  const expectedBefore = cancelled ? { domainUnchanged: true } : pending.kind === "intent-expansion"
-    ? { proposalSha256: operation.sourceFileSha256, proposalBytes: operation.sourceFileBytes }
-    : { sourceManifestHash: operation.sourceManifestHash, targetState: "absent" }
-  const expectedLockKey = sha256(`${pending.change.rootPath}\n${operation.targetRoot || operation.proposalPath}`)
+  const expectedWorkPaths = cancelled ? {} : archiveWorkPaths(operation, pending.decisionId)
+  const expectedBefore = cancelled ? { domainUnchanged: true } : { sourceManifestHash: operation.sourceManifestHash, targetState: "absent" }
+  const expectedLockKey = sha256(`${pending.change.rootPath}\n${operation.targetRoot}`)
   if (!sameCanonical(value.workPaths, expectedWorkPaths) || !sameCanonical(value.beforeObservation, expectedBefore) || value.lockKey !== expectedLockKey) {
     throw new TransactionError("JOURNAL_DERIVATION", "commit journal paths or observations are not code-derived from pending", "replay-conflict", 3)
   }
-  const allowed = pending.kind === "intent-expansion"
-    ? new Set(["in-progress:validated", "in-progress:backup-created", "in-progress:target-installed", "in-progress:readback-passed", "committed:committed", "cancelled:cancelled"])
-    : new Set(["in-progress:validated", "in-progress:staging-built", "in-progress:target-committed", "in-progress:source-detached", "in-progress:source-retired", "committed:committed", "docs-check-failed:docs-check-failed", "cancelled:cancelled"])
+  const allowed = new Set(["in-progress:validated", "in-progress:staging-built", "in-progress:target-committed", "in-progress:source-detached", "in-progress:source-retired", "committed:committed", "docs-check-failed:docs-check-failed", "cancelled:cancelled"])
   if (!allowed.has(`${value.status}:${value.phase}`) || !Array.isArray(value.history) || value.history.length === 0 || value.history[value.history.length - 1].phase !== value.phase) {
     throw new TransactionError("JOURNAL_PHASE", "commit journal status/phase/history is invalid", "replay-conflict", 3)
   }
@@ -788,7 +639,7 @@ function newJournal(pending, decision, workPaths, beforeObservation) {
     startedAt: now,
     updatedAt: now,
     completedAt: null,
-    lockKey: sha256(`${pending.change.rootPath}\n${pending.binding.operation.targetRoot || pending.binding.operation.proposalPath}`),
+    lockKey: sha256(`${pending.change.rootPath}\n${pending.binding.operation.targetRoot}`),
     workPaths,
     beforeObservation,
     history: [{ phase: "validated", at: now }],
@@ -890,8 +741,7 @@ function acquireNamedLock(repo, lockName) {
 
 function acquireLock(repo, pending) {
   const operation = pending.binding.operation
-  const targetIdentity = operation.targetRoot || operation.proposalPath
-  const lockKey = sha256(`${pending.change.rootPath}\n${targetIdentity}`).slice("sha256:".length)
+  const lockKey = sha256(`${pending.change.rootPath}\n${operation.targetRoot}`).slice("sha256:".length)
   return acquireNamedLock(repo, `target-${lockKey}`)
 }
 
@@ -908,14 +758,6 @@ function bufferAt(file, expectedHash, expectedBytes) {
 
 function validateCurrentPreimage(repo, pending) {
   const operation = pending.binding.operation
-  if (pending.kind === "intent-expansion") {
-    const proposal = resolveRepoPath(repo, operation.proposalPath, { mustExist: true, type: "file", label: "proposal preimage" })
-    const before = bufferAt(proposal.full, operation.sourceFileSha256, operation.sourceFileBytes)
-    if (!before) throw new TransactionError("SOURCE_STALE", "proposal bytes changed after prepare", "stale", 3)
-    const section = before.subarray(operation.fieldSectionStartByte, operation.fieldSectionEndByte)
-    if (sha256(section) !== operation.fieldSectionSha256) throw new TransactionError("SECTION_STALE", "proposal field section changed after prepare", "stale", 3)
-    return { proposal, before }
-  }
   const source = resolveRepoPath(repo, operation.sourceRoot, { mustExist: true, type: "directory", label: "archive source" })
   const manifest = manifestFromDirectory(repo, source.canonical)
   if (manifest.manifestHash !== operation.sourceManifestHash || !sameCanonical(manifest.entries, operation.sourceManifest)) throw new TransactionError("SOURCE_STALE", "archive source manifest changed after prepare", "stale", 3)
@@ -924,102 +766,6 @@ function validateCurrentPreimage(repo, pending) {
   const target = resolveRepoPath(repo, operation.targetRoot, { mustExist: false, label: "archive target" })
   if (fs.existsSync(target.full)) throw new TransactionError("TARGET_STALE", "archive target is no longer absent", "stale", 3)
   return { source, target, manifest }
-}
-
-function intentBuffers(operation, before) {
-  const addition = Buffer.from(operation.additionBase64, "base64")
-  const after = Buffer.concat([before.subarray(0, operation.insertionOffsetByte), addition, before.subarray(operation.insertionOffsetByte)])
-  if (sha256(after) !== operation.afterFileSha256 || after.length !== operation.afterFileBytes) throw new TransactionError("PENDING_AFTER", "pending intent after-image is internally inconsistent", "replay-conflict", 3)
-  return { addition, after }
-}
-
-function intentWorkPaths(operation, decisionId) {
-  const directory = path.posix.dirname(operation.proposalPath)
-  const base = path.posix.basename(operation.proposalPath)
-  const prefix = directory === "." ? "" : `${directory}/`
-  return {
-    proposal: operation.proposalPath,
-    temp: `${prefix}.${base}.steadyspec-${decisionId}.after.tmp`,
-    backup: `${prefix}.${base}.steadyspec-${decisionId}.before.bak`,
-  }
-}
-
-function intentPostconditions(repo, pending, decision, journal) {
-  const operation = pending.binding.operation
-  const proposal = resolveRepoPath(repo, operation.proposalPath, { mustExist: true, type: "file", label: "proposal postcondition" })
-  const work = journal.workPaths
-  const passed = !!bufferAt(proposal.full, operation.afterFileSha256, operation.afterFileBytes)
-    && !fs.existsSync(path.join(repo, ...work.temp.split("/")))
-    && !fs.existsSync(path.join(repo, ...work.backup.split("/")))
-    && readPending(repo, pending.decisionId).pending.pendingHash === pending.pendingHash
-    && readDecision(repo, pending, pending.expectedDecisionPath).decision.decisionHash === decision.decisionHash
-  return {
-    passed,
-    proposalPath: operation.proposalPath,
-    proposalSha256: operation.afterFileSha256,
-    proposalBytes: operation.afterFileBytes,
-    oldBytesPreserved: passed,
-    onlyBoundInsertion: passed,
-    filesystemState: "proposal-expanded",
-  }
-}
-
-function commitIntent(repo, pending, decision, journal) {
-  const operation = pending.binding.operation
-  let work
-  if (!journal) {
-    const current = validateCurrentPreimage(repo, pending)
-    work = intentWorkPaths(operation, pending.decisionId)
-    const temp = resolveRepoPath(repo, work.temp, { mustExist: false, label: "intent temp" })
-    const backup = resolveRepoPath(repo, work.backup, { mustExist: false, label: "intent backup" })
-    if (fs.existsSync(temp.full) || fs.existsSync(backup.full)) throw new TransactionError("INTENT_WORK_CONFLICT", "intent temp/backup path already exists", "recovery-required", 4)
-    journal = newJournal(pending, decision, work, { proposalSha256: operation.sourceFileSha256, proposalBytes: operation.sourceFileBytes })
-    journal = atomicReplaceJson(journalPath(repo, pending.decisionId), journal)
-    maybeFault("intent-validated")
-  } else {
-    work = journal.workPaths
-  }
-  const proposal = path.join(repo, ...work.proposal.split("/"))
-  const temp = path.join(repo, ...work.temp.split("/"))
-  const backup = path.join(repo, ...work.backup.split("/"))
-  const beforeAt = (file) => !!bufferAt(file, operation.sourceFileSha256, operation.sourceFileBytes)
-  const afterAt = (file) => !!bufferAt(file, operation.afterFileSha256, operation.afterFileBytes)
-  if (journal.phase === "validated" && beforeAt(proposal) && !fs.existsSync(backup)) {
-    if (fs.existsSync(temp) && !afterAt(temp)) fs.rmSync(temp, { force: true })
-    if (!fs.existsSync(temp)) {
-      const { after } = intentBuffers(operation, fs.readFileSync(proposal))
-      const handle = fs.openSync(temp, "wx")
-      try { fs.writeFileSync(handle, after); fs.fsyncSync(handle) } finally { fs.closeSync(handle) }
-    }
-    if (!afterAt(temp)) throw new TransactionError("INTENT_TEMP_READBACK", "intent temp readback failed", "recovery-required", 4)
-  }
-  if (journal.phase === "validated" && !fs.existsSync(proposal) && beforeAt(backup) && afterAt(temp)) journal = advanceJournal(repo, journal, "backup-created")
-  if (journal.phase === "validated") {
-    if (!beforeAt(proposal) || !afterAt(temp) || fs.existsSync(backup)) throw new TransactionError("INTENT_CONSTELLATION", "validated intent file constellation is not recoverable", "recovery-required", 4)
-    fs.renameSync(proposal, backup)
-    journal = advanceJournal(repo, journal, "backup-created")
-    maybeFault("intent-backup-created")
-  }
-  if (journal.phase === "backup-created" && afterAt(proposal) && beforeAt(backup) && !fs.existsSync(temp)) journal = advanceJournal(repo, journal, "target-installed")
-  if (journal.phase === "backup-created") {
-    if (fs.existsSync(proposal) || !beforeAt(backup) || !afterAt(temp)) throw new TransactionError("INTENT_CONSTELLATION", "backup-created intent file constellation is not recoverable", "recovery-required", 4)
-    fs.renameSync(temp, proposal)
-    journal = advanceJournal(repo, journal, "target-installed")
-    maybeFault("intent-target-installed")
-  }
-  if (journal.phase === "target-installed" && afterAt(proposal) && !fs.existsSync(backup) && !fs.existsSync(temp)) journal = advanceJournal(repo, journal, "readback-passed")
-  if (journal.phase === "target-installed") {
-    if (!afterAt(proposal) || !beforeAt(backup) || fs.existsSync(temp)) throw new TransactionError("INTENT_CONSTELLATION", "target-installed intent file constellation is not recoverable", "recovery-required", 4)
-    fs.rmSync(backup)
-    journal = advanceJournal(repo, journal, "readback-passed")
-    maybeFault("intent-readback-passed")
-  }
-  if (journal.phase !== "readback-passed") throw new TransactionError("INTENT_PHASE", `unsupported intent journal phase ${journal.phase}`, "recovery-required", 4)
-  const postconditions = intentPostconditions(repo, pending, decision, journal)
-  if (!postconditions.passed) throw new TransactionError("INTENT_POSTCONDITION", "intent postcondition readback failed", "recovery-required", 4)
-  const completedAt = new Date().toISOString()
-  journal = advanceJournal(repo, journal, "committed", { status: "committed", completedAt, postconditions })
-  return { journal, postconditions }
 }
 
 function copyTreeExact(source, target) {
@@ -1224,16 +970,14 @@ function commitArchive(repo, pending, decision, journal) {
 
 function terminalOutput(repo, pending, decision, journal, already) {
   if (decision.decision !== "approve-exact-transaction" || journal.decisionHash !== decision.decisionHash) throw new TransactionError("DECISION_REPLAY", "committed journal is not bound to the current exact approve decision", "replay-conflict", 3)
-  let postconditions
-  if (pending.kind === "intent-expansion") postconditions = intentPostconditions(repo, pending, decision, journal)
-  else postconditions = archivePostconditions(repo, pending, decision, journal)
+  const postconditions = archivePostconditions(repo, pending, decision, journal)
   if (!postconditions.passed) throw new TransactionError("POSTCOMMIT_DRIFT", "committed transaction postcondition no longer holds", "stale", 3)
   return baseOutput({
     status: already ? "already-committed" : "committed",
-    action: pending.kind === "archive-finalize" ? "archived" : "proposal-readback-passed-write-drift-evidence",
+    action: "archived",
     exitCode: 0,
     decisionBindingValid: true,
-    domainMutation: pending.kind === "archive-finalize" ? "archive-finalized" : "proposal-insertion-committed",
+    domainMutation: "archive-finalized",
     postconditions,
     ...pendingOutputIdentity(pending),
   })
@@ -1256,7 +1000,7 @@ function commit(repo, args) {
     const freshDecision = readDecision(repo, pending, args.decisionRecord).decision
     if (freshDecision.decisionHash !== decision.decisionHash || freshDecision.decision !== "approve-exact-transaction") throw new TransactionError("DECISION_TOCTOU", "decision record changed after lock acquisition", "replay-conflict", 3)
     journal = readJournal(repo, pending)
-    const result = pending.kind === "intent-expansion" ? commitIntent(repo, pending, freshDecision, journal) : commitArchive(repo, pending, freshDecision, journal)
+    const result = commitArchive(repo, pending, freshDecision, journal)
     if (result.docsCheckFailed) return outputForPending(repo, pending)
     return terminalOutput(repo, pending, decision, result.journal, false)
   } finally {

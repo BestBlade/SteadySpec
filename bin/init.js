@@ -175,9 +175,10 @@ Usage:
   steadyspec delegation-check --change <repo-relative-change-path> --phase <proposal|apply|verify|archive> [--json]
   steadyspec grounding prepare --change <repo-relative-change-path> --phase <proposal|apply> [--json]
   steadyspec grounding check --change <repo-relative-change-path> --phase <proposal|apply|verify> [--json]
-  steadyspec grounding <slice-start|slice-reconcile> --change <repo-relative-change-path> --slice <slice-id> [--json]
+  steadyspec grounding <slice-start|slice-invalidate|slice-restore|slice-reconcile> --change <repo-relative-change-path> --slice <slice-id> [--reason <text>] [--json]
+  steadyspec candidate <start|status|invalidate|restore|commit|finalize> --change <repo-relative-change-path> --slice <slice-id> [--path <repo-relative-path>] [--reason <text>] [--json]
   steadyspec cross-review --change <change-id-or-path> [--reviewer claude] [--mode design|review|debate|evaluate] [--run|--run-if-needed]
-  steadyspec closure --change <change-id-or-path> --prepare|--status|--run-proofs|--check [--json]
+  steadyspec closure --change <change-id-or-path> --prepare|--status|--run-proofs|--check|--restore-invalidated [--reason <text>] [--json]
   steadyspec assurance reduce --trace <file> --json
   steadyspec assurance fingerprint --domain <name> --input <file> --json
   steadyspec assurance project-v06 --state <file> --json
@@ -661,11 +662,8 @@ function writeClosureState(project, args) {
     mode: args.closure,
     acceptanceProfile: "acceptance-profile.json",
     limits: {
-      maxCycles: 5,
       wallClockMs: 3600000,
       maxAutoFiles: 3,
-      recurrenceLimit: 2,
-      noProgressCycles: 3,
     },
     proofPolicies: {},
     generatedTemplate: true,
@@ -676,13 +674,12 @@ function writeClosureState(project, args) {
 }
 
 function writeCrossReviewGitignore(project, args) {
-  if (!args.crossReview || args.crossReview === "off") return;
   const file = path.join(project, ".gitignore");
-  console.log(`cross-review gitignore: ${file}`);
+  console.log(`steadyspec runtime gitignore: ${file}`);
   if (args.dryRun) return;
-  const marker = "# SteadySpec local cross-agent run artifacts";
-  const patterns = ["**/cross-agent/"];
-  patterns.push(".steadyspec/runtime/");
+  const marker = "# SteadySpec local runtime artifacts";
+  const patterns = [".steadyspec/runtime/"];
+  if (args.crossReview && args.crossReview !== "off") patterns.unshift("**/cross-agent/");
   const existing = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
   const missing = patterns.filter((pattern) => !existing.includes(pattern));
   if (!missing.length) return;
@@ -777,6 +774,19 @@ async function main() {
     if (!fs.existsSync(script)) {
       console.error("[steadyspec] grounding support is not installed. Expected: " + script);
       console.error("[steadyspec] Reinstall or update SteadySpec before using `steadyspec grounding`.");
+      process.exitCode = 1;
+      return;
+    }
+    const result = spawnSync(process.execPath, [script, ...process.argv.slice(3)], { cwd: process.cwd(), stdio: "inherit", windowsHide: true });
+    if (result.error) throw result.error;
+    process.exitCode = result.status === null ? 1 : result.status;
+    return;
+  }
+  if (process.argv[2] === "candidate") {
+    const script = path.join(__dirname, "candidate.js");
+    if (!fs.existsSync(script)) {
+      console.error("[steadyspec] candidate recovery support is not installed. Expected: " + script);
+      console.error("[steadyspec] Reinstall or update SteadySpec before using `steadyspec candidate`.");
       process.exitCode = 1;
       return;
     }

@@ -70,7 +70,6 @@ blind existing-system pilot meet their separate rubrics.
 
 ## Rollback boundary
 
-Before publication, this development candidate may be withdrawn while its
-local evidence is preserved. After a v3 release, returning to v2 readiness
-would itself require a new versioned contract migration; it must not happen
+The v3 source release preserves its bounded local evidence. Returning to v2
+readiness would itself require a new versioned contract migration; it must not happen
 silently.

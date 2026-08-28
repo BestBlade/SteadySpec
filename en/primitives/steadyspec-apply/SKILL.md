@@ -1,6 +1,6 @@
 ---
 name: steadyspec-apply
-description: Implement SDD tasks with proof-gated execution. Use when applying a recorded change, working through tasks, validating behavior, or stopping on drift before implementation silently changes intent.
+description: Implement SDD tasks as RED -> GREEN -> CLEAN candidates. Use when applying a recorded change, proving behavior through the real entry point, removing superseded paths, or invalidating a direction before patch-forward sediment changes intent.
 ---
 
 # SDD Apply
@@ -26,16 +26,27 @@ TDD is a special case of `steadyspec-apply`: use a TDD skill when the proof sign
      treatment, and only applicable novelty or compatibility deltas in
      `grounding-slice-plan.json`
    - successful `steadyspec grounding slice-start --change <path> --slice <id> --json`
+   - exact implementation paths captured by `steadyspec candidate start`; the
+     snapshot preserves pre-existing dirty bytes as local runtime state
 5. Establish the proof baseline:
    - for bugs, reproduce the failure first
    - for features, create or identify the smallest proof that can fail/pass
    Do not edit implementation until the proof path is clear.
-6. Implement the smallest code change that can move the proof signal.
-   Keep the slice small enough to review; do not batch unrelated work.
+6. Implement one smallest coherent candidate that can move the proof signal.
+   Keep the slice small enough to review; do not batch unrelated work, change
+   target/proof to accommodate implementation, or add speculative compatibility.
 7. Run the proof signal.
-   If it fails because implementation is incomplete, iterate within the same slice.
-   If it fails because intent, boundary, or validation was wrong, stop and update intent.
-8. Record proof evidence and one grounding-reconciliation row per actual path:
+   One local repair is allowed only when owner, model, interface, compatibility
+   premise, target, and proof stay fixed and no persistent/parallel path is
+   added. A second failure or directional correction invalidates the candidate;
+   automatically restore the exact pre-slice bytes (plus Grounding slice
+   restore when active) and rebuild with a distinct strategy. Candidate
+   invalidation does not stop the delegated goal.
+8. CLEAN before completion. Delete superseded code, abandoned branches,
+   duplicate helpers, speculative compatibility, and unplanned tests,
+   checkpoints, hashes, validators, docs, or persistent state. Leave one
+   authoritative path and rerun the exact proof. Do not create a cleanup layer.
+9. Record proof evidence and one grounding-reconciliation row per actual path:
    - command/check run
    - result
    - output or observation summary
@@ -44,14 +55,19 @@ TDD is a special case of `steadyspec-apply`: use a TDD skill when the proof sign
    - planned grounding basis, owner/dependency and compatibility delta, and
      parallel truth/path check
    Do not mark manual/runtime validation complete unless it actually ran.
-9. Run `steadyspec grounding slice-reconcile --change <path> --slice <id> --json`.
+10. Run `steadyspec grounding slice-reconcile --change <path> --slice <id> --json`.
    Mark the slice complete only when evidence matches the required level and
    state becomes `reconciled`.
    Fallback is residual risk, not proof.
-10. If behavior, boundary, schema, validation, owner/dependency,
+11. If behavior, boundary, schema, validation, owner/dependency,
     compatibility, novelty, or path drift appears, stop in
     `re-ground-required`; update grounding/proposal and prepare a new binding
     before continuing.
+
+Keep repository, proof, implementation, and safe byte recovery Agent-owned.
+Request human attention only for outcome/hard-constraint authority,
+irreversible external effects, or an unsafe recovery boundary whose bytes
+cannot be distinguished without overwriting someone else's work.
 
 Report completed slices, evidence, missing evidence, intent updates, remaining tasks, and whether archive is appropriate.
 
@@ -61,5 +77,10 @@ Report completed slices, evidence, missing evidence, intent updates, remaining t
 - Fails when fallback is recorded as proof.
 - Fails when multiple slices are batched into an unreviewable change.
 - Fails when code changes before the proof path is defined.
+- Fails when test count substitutes for coverage. A completion proof must touch
+  the real entry point and reject a plausible wrong shortcut; fixture-only or
+  self-authored structural checks are construction feedback.
+- Fails when GREEN is reported while superseded or parallel paths remain.
+- Fails when implementation drift causes proposal or proof to be patched in place.
 - Fails when a complete-looking evidence packet is used to excuse an unplanned
   surface, structural novelty, compatibility change, or parallel source of truth.

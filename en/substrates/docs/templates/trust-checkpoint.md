@@ -19,7 +19,8 @@ schemaVersion: 1
 
 These are outcome observations, not rewards for packet completeness. Any
 repository-fact question, repository-fact rescue, or major structural reset
-keeps Grounding Match from passing for the claimed first-direction result.
+excludes a first-direction-prevention claim. It does not permanently fail a
+restored and freshly proven CLEAN candidate; preserve the reset in Claim boundary.
 
 | Field | Value |
 |---|---|

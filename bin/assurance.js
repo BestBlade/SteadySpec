@@ -810,10 +810,11 @@ function projectV06(value) {
     "evaluator-required": "assessment-required",
     "evaluator-running": "assessment-running",
     "fix-required": "remediation-required",
+    "candidate-invalidated": "remediation-required",
     "blocked-by-environment": "blocked",
     abandoned: "abandoned",
   };
-  const known = new Set(["idle", "critic-required", "builder-required", "builder-in-progress", "proofs-required", "evaluator-required", "evaluator-running", "candidate-ready", "fix-required", "needs-user", "blocked-by-environment", "non-convergent", "abandoned"]);
+  const known = new Set(["idle", "critic-required", "builder-required", "builder-in-progress", "proofs-required", "evaluator-required", "evaluator-running", "candidate-ready", "fix-required", "candidate-invalidated", "needs-user", "blocked-by-environment", "non-convergent", "abandoned"]);
   if (!known.has(value.state)) protocolError("E_LEGACY_STATE", "legacy state is unsupported", { path: "$legacy.state" });
   if (typeof value.nextAction !== "string" || !value.nextAction) protocolError("E_LEGACY_NEXT_ACTION", "legacy nextAction must be non-empty", { path: "$legacy.nextAction" });
   const warnings = [{ code: "legacy-state-projection-lossy", coverageLimit: "State-only projection does not reconstruct or validate legacy cycle artifacts." }];

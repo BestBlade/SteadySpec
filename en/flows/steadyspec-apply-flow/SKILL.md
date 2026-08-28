@@ -1,6 +1,6 @@
 ---
 name: steadyspec-apply-flow
-description: SteadySpec apply verb. Implement a recorded change slice-by-slice with proof-gated execution, proof-linked decisions, and explicit re-slice events. Pauses on drift and routes high-risk scope/proof changes to the user. TDD is the special case where the proof signal is an automated test. Triggers on `/steadyspec:apply <change-id>` and on user phrases like "implement this change", "start coding", "execute the tasks", "apply 099". The change-id is the substrate's id for the change to apply (e.g. `099-unify-session-timeout` in OpenSpec, or `001-improve-logging` in plain docs/changes).
+description: SteadySpec apply verb. Implement a recorded change as RED -> GREEN -> CLEAN slices. Keep target and proof fixed while a candidate is active; invalidate and rebuild directional failures instead of patching intent or accumulating compatibility paths. TDD is the special case where the proof signal is an automated test. Triggers on `/steadyspec:apply <change-id>` and on user phrases like "implement this change", "start coding", "execute the tasks", "apply 099". The change-id is the substrate's id for the change to apply (e.g. `099-unify-session-timeout` in OpenSpec, or `001-improve-logging` in plain docs/changes).
 ---
 
 # apply-flow
@@ -21,7 +21,9 @@ apply-flow's per-slice loop is a generalization of TDD; TDD is the special case 
 1. **Vertical slices via tracer bullets.** One behavior → one proof → one minimal implementation, then repeat. Do not write multiple proofs first then multiple implementations.
 2. **Do not refactor while the proof is RED.** Get to GREEN first.
 3. **Do not anticipate the next slice.** Each slice's proof is decided after the previous slice closes, not in advance.
-4. **Refactor only after all slices in this change have passed.**
+4. **CLEAN before closing each slice.** GREEN is construction feedback. A slice
+   closes only after superseded paths are removed, one authoritative path
+   remains, and the same proof still passes.
 
 ## Inputs to gather before applying
 
@@ -54,6 +56,12 @@ implementation. A non-zero result blocks apply. This command directly reads the
 active proposal and authority-reference targets; it is structural lineage
 evidence, not semantic proof or human acceptance.
 
+Choose execution mode once per apply delegation. A plain request to implement or
+finish the change means `auto`; `step-through` or `skip` applies only when the
+user explicitly requests it. `auto` is sticky across every Agent-owned slice,
+retry, proof repair, and recovery in this goal; do not ask at slice boundaries.
+A Candidate failure never resets that choice.
+
 For Level 2-3 work, explicitly run
 `steadyspec grounding prepare --change <repo-relative-change-path> --phase apply --json`
 immediately before the first consequential slice. A non-zero result blocks.
@@ -66,7 +74,7 @@ workspace deltas.
 
 For each unfinished slice (in order):
 
-1. **Slice setup, ask user.** State: what behavior this slice must prove, what the proof signal will be (test / command / fixture / manual check), the coverage limit (what the proof does NOT prove), which ledger decision(s) this proof supports, and which evidence-contract claim it supports if the capability lane exists. Ask "auto / step-through / skip-this-slice". Per CON-9 half-auto.
+1. **Slice setup.** State: what behavior this slice must prove, what the proof signal will be (test / command / fixture / manual check), the coverage limit (what the proof does NOT prove), exact implementation files, which ledger decision(s) this proof supports, and which evidence-contract claim it supports if the capability lane exists. Follow the already selected mode; do not ask again in sticky `auto`.
 2. **Define and bind the slice before any code change.** Write the proof signal,
    coverage limit, allowed edit/observe paths with grounding basis IDs, expected
    owner/dependency treatment, and only applicable novelty or compatibility
@@ -74,14 +82,30 @@ For each unfinished slice (in order):
    `steadyspec grounding slice-start --change <repo-relative-change-path> --slice <slice-id> --json`.
    Non-zero blocks the edit. The situation also calls for the
    `steadyspec-apply` primitive; its proof discipline remains mandatory.
+   Start `steadyspec candidate start --change <path> --slice <id> --path
+   <exact-file> ... --json` before RED. This ignored local transaction captures
+   exact pre-Candidate bytes, including an already-dirty baseline. It does not
+   authorize the edit; proof and Grounding remain the authority.
 3. **Run the proof signal.** RED state. Do not refactor here.
-4. **Implement the smallest code change that can move the proof signal to GREEN.** Keep slice review-sized and inside the bound paths. During a resume, run `steadyspec grounding check --change <repo-relative-change-path> --phase apply --json`; planned post-checkpoint deltas remain candidates, while an outside path or tamper fails closed.
+4. **Implement the smallest coherent end state that can move the proof signal to GREEN.** Make one candidate attempt, keep it review-sized and inside the bound paths, and do not alter target, proof, or coverage to accommodate it. During a resume, run `steadyspec grounding check --change <repo-relative-change-path> --phase apply --json`; planned post-checkpoint deltas remain candidates, while an outside path or tamper fails closed.
 5. **Re-run the proof signal.**
    - PASS because implementation is complete: continue to step 6.
-   - FAIL because implementation is incomplete: iterate within this slice. Do not jump to the next slice.
-   - FAIL because intent / boundary / validation was wrong: drift detected — go to "Drift handling".
-6. **Update responsibility records.** If implementation confirmed, superseded, or changed a decision, update the ledger entry status and basis. If the slice creates a new meaningful decision, add a ledger entry before moving on.
-7. **Record proof and grounding reconciliation.** Write the ordinary proof fields
+   - FAIL from a local defect that preserves owner, model, interface,
+     compatibility premise, target, and proof and adds no persistent concept:
+     allow one local repair, then rerun the same proof.
+   - Any second failure, directional correction, re-slice, proof change, or new
+     fallback/adapter/parallel path: invalidate the Candidate, not the goal.
+     Restore its exact pre-slice bytes (plus Grounding `slice-invalidate` then
+     `slice-restore` when active), then automatically start a fresh Candidate
+     with a directionally distinct strategy in sticky `auto`.
+6. **CLEAN the slice.** Inspect the actual diff. Delete superseded code,
+   abandoned branches, duplicate helpers, speculative compatibility, and
+   unplanned tests/checkpoints/hashes/validators/docs or persistent state.
+   Do not create a cleanup abstraction. Rerun the exact bound proof. Any
+   remaining parallel path, target/proof change, or failed proof invalidates
+   the candidate.
+7. **Update responsibility records.** If implementation confirmed, superseded, or changed a decision, update the ledger entry status and basis. If the slice creates a new meaningful decision, add a ledger entry before moving on.
+8. **Record proof and grounding reconciliation.** Write the ordinary proof fields
    plus one `## Grounding Reconciliation` row for every actual changed/new path:
    planned basis, owner/dependency delta, compatibility delta, parallel
    truth/path result, and `reconciled` or `re-ground-required`. Then run
@@ -89,37 +113,50 @@ For each unfinished slice (in order):
    Missing rows may be corrected inside the active slice. An unplanned surface,
    novelty, owner/dependency/compatibility delta, or parallel-path concern moves
    the state to `re-ground-required`; do not begin another consequential edit.
-8. **Run docs structural check when applicable.** If the substrate is docs mode and `steadyspec check` is available, run `steadyspec check <change-id-or-path> --phase apply --substrate docs` only after grounding reconciliation succeeds. If it fails, keep the slice from being reported as cleanly complete until the structural error is fixed or explicitly recorded as blocked.
-9. **Refresh attention report when needed.** If a decision becomes high-risk, user-owned, or shared, move it to must-read / needs-glance in the report.
-10. **Mark this slice complete only when evidence matches the required level for the change's chosen governance.** Fallback is residual risk, not full proof.
-
-After all slices in this change have passed: optional refactor pass (per discipline 4), prompted by user.
+9. **Run docs structural check when applicable.** If the substrate is docs mode and `steadyspec check` is available, run `steadyspec check <change-id-or-path> --phase apply --substrate docs` only after grounding reconciliation succeeds. If it fails, keep the slice from being reported as cleanly complete until the structural error is fixed or explicitly recorded as blocked.
+10. **Refresh attention report when needed.** If a decision becomes high-risk, user-owned, or shared, move it to must-read / needs-glance in the report.
+11. **Mark this slice complete only when CLEAN and evidence match the required level for the change's chosen governance.** Fallback is residual risk, not full proof.
 
 ## Drift handling
 
-When step 5 of any slice detects drift (intent / boundary / schema / validation has diverged from the proposal), pause the loop. Present the user with four options:
+When step 5 or CLEAN detects drift, invalidate the candidate. apply-flow never
+edits proposal or proof to save an implementation and never accepts a
+limitation that intersects Authorized Outcome, Hard Constraints, or completion
+proof. Record the reason, stop consequential edits, and require restoration of
+the pre-slice baseline. If target or proof genuinely needs revision, return to
+explore/propose; the revised intent starts a fresh candidate, not a continuation
+of the rejected one.
 
-First classify which delegation layer changed. Assumption/means changes inside
-Delegated Decisions may be resolved and recorded by the Agent. Changes to
-Authorized Outcome or Hard Constraints are never an in-place Agent patch; they
-require a human-owned intent-expansion/replacement decision and make downstream
-evidence stale.
+Candidate invalidation is not goal cancellation and is not itself a
+human-attention event. Safe same-target byte restoration, proof repair,
+repository investigation, and a fresh technical strategy are Agent-owned.
+Escalate only when the unresolved issue changes Authorized Outcome or Hard
+Constraints, needs authority, carries an irreversible external side effect, or
+cannot distinguish bytes inside an unsafe recovery boundary. In `auto`, an
+Agent-owned `candidate-retry-ready` or `agent-recovery-required` result means
+continue the same goal automatically, never ask the user to perform recovery.
 
-- **(i) Patch intent in place — expansion only.** apply-flow itself opens proposal.md and edits the affected field. Acceptable patches: add a file/layer to boundary, add a non-goal entry, add a stop condition, add an evidence requirement. **Forbidden patches: remove a promised behavior, narrow a boundary that excludes a previously promised user-facing capability, delete an evidence requirement.** Letting implementation narrow what was promised is the classic anti-pattern this product exists to prevent. If the needed patch is "remove" or "narrow", path is not (i) — go to (iv) STOP. On valid expansion: record a drift event entry in evidence.md (timestamp, before-after diff, slice that triggered), continue the apply loop.
-- **(ii) Accept as known-limitation.** Record a debt entry in evidence.md with what the limitation is and why accepting; flag with reduced-confidence marker. Continue.
-- **(iii) Revert this slice only.** Roll back the slice's code changes; do not advance to next slice. Log the revert reason. Continue per user direction (skip slice, retry, or pause whole apply).
-- **(iv) STOP — drift too large to patch.** Report that the drift is structural and recommend opening a new change via `/steadyspec:propose <new-intent>`. Do not call propose-flow from here. The user explicitly opens the new change.
+An in-place repair is local only when it preserves responsibility owner, data
+model, interface, compatibility premise, target, and proof and adds no new
+persistent concept or parallel path. It gets one attempt. A second correction
+invalidates the candidate even if every individual patch looks reasonable.
 
 ### Re-slice events
 
-If implementation reveals that the original slice shape is wrong, record a re-slice event before changing the task plan. Event type must be one of:
+If implementation reveals that the original slice shape is wrong, invalidate
+the candidate and record a re-slice event before changing the task plan. Event type must be one of:
 
 - `proposal-gap`: the original proposal under-specified the behavior
 - `implementation-discovery`: real scope became visible during implementation
 - `proof-split`: one proof signal became multiple independent proof signals
 - `user-override`: user keeps the original slice despite a recommendation
 
-If re-slicing changes scope, proof strategy, or user-visible outcome, it is high-risk and user-owned. Do not continue until the user accepts, redirects, or stops.
+Re-slicing is high-risk-visible but remains Agent-owned when it changes only
+technical decomposition, implementation scope, or proof organization inside
+Authorized Outcome, Hard Constraints, and ready Delegated Decisions. Route it
+to the user only when it changes authorized scope/outcome, changes an
+acceptance claim or policy outside delegation, needs risk authority, or creates
+an irreversible effect. `high` alone means must-read, not `needs-user`.
 
 ## Read budget
 
@@ -145,11 +182,21 @@ The verb's report contains:
 - **FM-test-rewrites-intent:** a passing test or working prototype must not silently redefine what the change was supposed to do. If the proof is GREEN but the change accomplished something different from the proposal's intent, that is FAIL by drift, not PASS.
 - **FM-batch-slices:** combining multiple unrelated changes into one slice for convenience. Each slice proves one behavior; if the work is unrelated, it belongs in a separate slice or a separate change.
 - **FM-fallback-as-proof:** a fallback path is residual risk, not evidence that intent was met. Recording fallback as proof inflates apparent completion.
-- **FM-re-slice-without-ownership:** changing slice shape because implementation got complicated is not a private agent optimization when scope, proof, or user-visible behavior changes. Record the re-slice event and route risk.
+- **FM-re-slice-without-ownership:** changing slice shape still requires a
+  re-slice event and risk visibility. Keep reversible technical reshaping
+  Agent-owned inside ready delegation; do not use `high` alone to manufacture a
+  user prompt, and do not hide a real outcome/constraint/acceptance change as
+  implementation detail.
 - **FM-claim-proof-mismatch:** when an evidence contract exists, a slice cannot be reported as supporting a mainline claim unless the evidence names that claim, says whether it touched the main path, and states its coverage limit.
 - **FM-better-solution-usurps-purpose:** technical superiority does not grant
   authority. Do not replace Authorized Outcome or Hard Constraints while
   describing the result as an implementation improvement.
+- **FM-proof-theater:** test count is not coverage. A same-session unit test,
+  fixture, schema check, or self-authored validator cannot alone complete a core
+  outcome; proof must exercise the real entry point and reject a plausible
+  wrong shortcut. If its coverage limit intersects the target, status is blocked.
+- **FM-green-with-sediment:** GREEN is not completion while superseded code,
+  duplicate helpers, speculative compatibility, or parallel truth paths remain.
 - **FM-complete-packet-launders-structure:** a complete-looking evidence
   packet cannot reconcile an unplanned path, owner, dependency,
   compatibility effect, novelty, or parallel truth source. Enter

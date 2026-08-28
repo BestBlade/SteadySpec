@@ -61,14 +61,31 @@ conformance. Ordinary users may adopt the current software lifecycle without usi
 protocol. Neither independence statement makes the protocol a replacement
 product.
 
-## v0.8 development-candidate distribution boundary
+## v0.9 source-release distribution boundary
 
-`0.8.0-dev.1` is distributed only as a source-built real-work candidate and is
-blocked from npm publication by `package.json`. Users install a locally built
+`0.9.0` is distributed as a GitHub source release and is blocked from npm
+publication by `package.json`. Users install a locally built
 tarball from a trusted commit. Local validation, CI, and ordinary dogfood are
-bounded evidence, not a passing replay/blind pilot, registry publication,
-third-party adoption, semantic truth, or human release authority. Historical
-v0.7 evidence remains under `release-evidence/v0.7.0/`.
+bounded evidence. RED -> GREEN -> CLEAN and candidate invalidation are apply
+semantics and also constrain optional mechanisms that request another edit turn.
+Grounding may bind structure, cross-review/Critic may report findings, closure
+may perform one bounded repair, and assurance may invalidate claims; none may
+continue an invalidated candidate. Baseline restoration may reuse an unchanged
+target and grounding binding. Apply and Closure share ignored local recovery
+state under `.steadyspec/runtime/candidate-recovery/`: it captures exact bytes
+or absence only for declared implementation paths, rejects index or out-of-bound
+drift, and restores only when current bytes still match the bound baseline or
+invalidated observation. Safe restoration and a fresh technical strategy remain
+Agent-owned; machine reports use `attentionRequired` and `continuationOwner` so
+Candidate failure does not become Goal cancellation. This is a continuation
+directive to the host Agent, not a claim that SteadySpec owns or authenticates
+the host's goal state.
+
+This is mechanism-level sufficiency only for the declared-path, single-operator,
+file-workspace boundary. It does not roll back external effects, authenticate a
+host goal, guarantee worktree isolation, prove semantic correctness, or show
+causal reduction of accretion or human attention. Historical release evidence
+remains under `release-evidence/`.
 
 ## v0.6 closure product boundary
 
@@ -76,16 +93,19 @@ The v0.6 closure lane is an optional product/runtime extension beneath
 `verify`; it does not rewrite the portable method in [METHOD.md](METHOD.md) and
 it is not a sixth governed verb. Within the Windows single-user boundary, it
 binds a fresh Critic, bounded Builder, operator-configured proof, and fresh
-Evaluator to candidate and evidence fingerprints so repeated low-risk repair
-and re-check turns can be digested without silently changing the target.
+Evaluator to candidate and evidence fingerprints. It may route one declared
+Builder repair. A subsequent proof failure, Evaluator `fix-required`, candidate
+byte drift, or undeclared/protected Builder path produces
+`candidate-invalidated`; it never opens another repair cycle.
 
 The automated lane cannot own or change scope, narrow requirements, redefine a
 public surface, security/permission or data/migration semantics, select proof
-policy, dispose of debt, accept risk, merge, archive, or publish. Such changes,
-environment blocks, insufficient evidence, non-convergence, and residual
-unknowns must surface to the human unchanged. `candidate-ready` means bounded
-machine readiness for the observed candidate and evidence bundle; it is not
-human acceptance or multi-agent truth.
+policy, dispose of debt, accept risk, merge, archive, or publish. Those authority
+decisions surface to the human unchanged. Mechanical recovery and environment
+work remain Agent-owned unless an irreversible effect, missing authority, or
+unsafe indistinguishable byte boundary sets `attentionRequired=true`.
+`candidate-ready` means bounded machine readiness for the observed candidate
+and evidence bundle; it is not human acceptance or multi-agent truth.
 
 Closure does not promise a Builder OS sandbox, general side-effect isolation,
 complete proof-process isolation, correctness about unprovided reality, POSIX
@@ -124,7 +144,15 @@ The rule: start one level lighter than you think you need. Escalate only when dr
 
 ## v0.3 responsibility boundary
 
-v0.3 lets agents handle more low-risk operational detail, but it does not transfer high-risk ownership to the agent. Public interfaces, migrations, storage/data-loss risk, security or permission boundaries, deletion/removal/narrowing, contradiction with accepted intent, three-layer changes, re-slicing that changes scope or proof, and archive claims that turn debt into proof must route to the user.
+v0.3 makes public interfaces, migrations, storage/data-loss risk, security or
+permission boundaries, deletion/removal/narrowing, contradictions, broad
+cross-layer changes, consequential re-slicing, and archive claims hard
+high-risk triggers. They must be recorded and must-read; risk level alone does
+not manufacture a new user decision. Work may remain Agent-owned when the ready
+Delegated Decisions unambiguously cover it and it is reversible. Crossing the
+Authorized Outcome or Hard Constraints, exercising undelegated acceptance/risk
+authority, an irreversible external effect, or an unsafe indistinguishable-byte
+boundary requires human attention.
 
 Low-risk agent-owned decisions may be collapsed in reports, but they remain auditable in the decision ledger.
 
@@ -132,7 +160,13 @@ Low-risk agent-owned decisions may be collapsed in reports, but they remain audi
 
 v0.4 adds an optional capability lane for work where early convergence is itself a risk. It may be used for direction forks, evidence-risk, mainline-risk, high-impact product or architecture choices, or explicit "wings" requests from the user. It should not trigger on typo fixes, routine cleanup, disposable experiments, pure status reports, local scratch notes, or simple metadata updates.
 
-The lane lets the agent expand directions, draft evidence contracts, pressure-test mainline selection, and preserve parked or rejected alternatives. It does not let the agent independently choose high-risk direction. Public surface, data, security, migration, irreversible deletion, and long-lived mainline decisions remain user-owned or must-read.
+The lane lets the Agent expand directions, draft evidence contracts,
+pressure-test mainline selection, and preserve parked or rejected alternatives.
+It does not let the Agent choose outside the ready delegation. Public surface,
+data, security, migration, irreversible deletion, and long-lived mainline
+decisions are always must-read; explicitly delegated reversible choices may be
+Agent-owned, while authority, hard constraints, irreversible risk, and final
+acceptance remain human-owned.
 
 ## Single-developer assumption
 
@@ -174,7 +208,10 @@ To save users from misaligned expectations:
 - **Docs-mode structural checks are not semantic truth.** `steadyspec check` can reject missing anchors, missing evidence fields, invalid trust next action, and archive claims that convert fallback/debt into proof. It cannot prove the work is correct.
 - **The capability lane is optional, not default ceremony.** If it appears on routine work, treat that as a workflow smell.
 - **Same-model debate is not independent validation.** It structures scrutiny and records limits; use an external reviewer for high-risk claims when independence matters.
-- **High-risk mainline decisions remain user-owned.** The agent may draft a direction map or recommendation, but it cannot privately convert a high-impact option into durable truth.
+- **High-risk mainline decisions remain must-read.** The Agent may select an
+  explicitly delegated reversible direction and record it, but cannot privately
+  change Authorized Outcome/Hard Constraints, accept risk, or convert a
+  high-impact option into final durable truth.
 - **Qualitative evidence needs source and coverage labels.** User reports, same-agent review, manual observation, and external review are useful signals, but they do not have the same strength as deterministic checks.
 - **`steadyspec-explore-flow` adopt signals are attention inputs, not automatic governance escalation.** LOC growth, change count growth, repeated module drift, or new structural class can raise attention, but they do not auto-change the project's governance level.
 

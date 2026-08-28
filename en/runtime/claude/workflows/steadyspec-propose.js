@@ -190,29 +190,6 @@ const GRILL_QUESTION_SCHEMA = {
   required: ['question', 'recommendedAnswer', 'resolvedBranch'],
 }
 
-const GRILL_REPORT_SCHEMA = {
-  type: 'object',
-  properties: {
-    resolvedDecisions: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: {
-          question: { type: 'string' },
-          answer: { type: 'string' },
-          status: { type: 'string', enum: ['accepted', 'rejected', 'blocked', 'parked'] },
-        },
-        required: ['question', 'answer', 'status'],
-      },
-    },
-    unresolvedBlockers: { type: 'array', items: { type: 'string' } },
-    parkedConcerns: { type: 'array', items: { type: 'string' } },
-    triggersDebate: { type: 'boolean' },
-    debateReasons: { type: 'array', items: { type: 'string' } },
-  },
-  required: ['resolvedDecisions', 'triggersDebate'],
-}
-
 const GRILL_RECONCILER_SCHEMA = {
   type: 'object',
   properties: {
@@ -470,35 +447,6 @@ function deriveActiveChangeIdentity(changeId, substrate, explicitChangeBase, obs
   }
 }
 
-function activeChangeContextErrors(context, identity, options = {}) {
-  if (!identity || !identity.ok) return [...(identity?.errors || ["active-change-identity-missing"])]
-  const errors = []
-  if (context?.changeId !== identity.changeId) errors.push("context-change-id-mismatch")
-  if (context?.changeDir !== identity.activeRoot) errors.push("context-change-root-mismatch")
-  if (context?.proposalPath !== identity.proposalPath) errors.push("context-proposal-path-mismatch")
-  if (context?.evidencePath !== identity.evidencePath) errors.push("context-evidence-path-mismatch")
-  if (options.requireCheckpoint && context?.checkpointPath !== identity.checkpointPath) errors.push("context-checkpoint-path-mismatch")
-  if (context?.checkpointPath && context.checkpointPath !== identity.checkpointPath) errors.push("context-checkpoint-path-mismatch")
-  if (context?.handoffPath && context.handoffPath !== identity.handoffPath) errors.push("context-handoff-path-mismatch")
-  return [...new Set(errors)]
-}
-
-function delegationBoundaryReadbackErrors(expected, observed) {
-  const normalize = (value) => ({
-    authorizedOutcome: String(value?.authorizedOutcome || ""),
-    hardConstraints: Array.isArray(value?.hardConstraints) ? value.hardConstraints.map(String) : [],
-    challengeableAssumptions: Array.isArray(value?.challengeableAssumptions) ? value.challengeableAssumptions.map(String) : [],
-    proposedMeans: Array.isArray(value?.proposedMeans) ? value.proposedMeans.map(String) : [],
-    delegatedDecisions: Array.isArray(value?.delegatedDecisions) ? value.delegatedDecisions.map(String) : [],
-    challengeResolution: Array.isArray(value?.challengeResolution) ? value.challengeResolution.map((row) => ({
-      findingId: String(row?.findingId || ""), finding: String(row?.finding || ""), layer: String(row?.layer || ""), owner: String(row?.owner || ""),
-      status: String(row?.status || ""), authorityBasis: String(row?.authorityBasis || ""), authorityRef: String(row?.authorityRef || ""), resolution: String(row?.resolution || ""),
-    })) : [],
-    status: String(value?.status || ""),
-  })
-  return JSON.stringify(normalize(expected)) === JSON.stringify(normalize(observed)) ? [] : ["delegation-boundary-readback-mismatch"]
-}
-
 function delegationGateErrors(boundary, requireReady) {
   const errors = []
   if (!boundary || typeof boundary !== "object") return ["delegation-boundary-missing"]
@@ -535,50 +483,6 @@ function delegationGateErrors(boundary, requireReady) {
   return [...new Set(errors)]
 }
 
-function archiveDelegationGate(boundary, trustCheckpoint) {
-  const delegationErrors = delegationGateErrors(boundary, true)
-  const trust = trustCheckpoint && typeof trustCheckpoint === "object"
-    ? trustCheckpoint
-    : { present: false, delegationReview: "missing", recommendedNext: "missing", sourcePath: "" }
-  const trustErrors = []
-  if (trust.present !== true) trustErrors.push("trust-checkpoint-missing")
-  for (const [field, value] of Object.entries({
-    "intent-match": trust.intentMatch,
-    "delegation-review": trust.delegationReview,
-    "evidence-credibility": trust.evidenceCredibility,
-    "risk-routing-review": trust.riskRoutingReview,
-    "debt-fallback-visibility": trust.debtFallbackVisibility,
-  })) if (value !== "pass") trustErrors.push(`${field}-${value || "missing"}`)
-  if (trust.recommendedNext !== "archive") trustErrors.push(`trust-recommended-next-${trust.recommendedNext || "missing"}`)
-  return { gateFailed: delegationErrors.length > 0 || trustErrors.length > 0, delegationErrors, trustErrors, trust }
-}
-
-function finalizeDelegationCheckpoint(initialErrors, checkpoint) {
-  const next = {
-    ...checkpoint,
-    pendingUserDecisions: [...(checkpoint.pendingUserDecisions || [])],
-    evidenceGaps: [...(checkpoint.evidenceGaps || [])],
-  }
-  const gateValues = [next.intentMatch, next.delegationReview, next.evidenceCredibility, next.riskRoutingReview, next.debtFallbackVisibility]
-  const hardBlocked = gateValues.some((value) => value === "blocked" || value === "misclassified")
-  const pendingDecision = next.pendingUserDecisions.length > 0
-  const gateFailed = (initialErrors || []).length > 0 || hardBlocked || pendingDecision
-  if (gateFailed) {
-    if ((initialErrors || []).length > 0) {
-      next.intentMatch = "blocked"
-      next.delegationReview = "blocked"
-    }
-    const reOpen = (initialErrors || []).length > 0 || [next.intentMatch, next.delegationReview, next.riskRoutingReview].some((value) => value === "blocked" || value === "misclassified")
-    next.recommendedNext = reOpen ? "re-open-intent" : "stop"
-    const reason = `Trust gate failed: ${[...(initialErrors || []), ...(hardBlocked ? ["blocked-or-misclassified-trust-dimension"] : []), ...(pendingDecision ? ["pending-user-decision"] : [])].join(", ")}.`
-    if (!next.pendingUserDecisions.includes(reason)) next.pendingUserDecisions.push(reason)
-  } else if (next.recommendedNext === "archive" && gateValues.some((value) => value !== "pass")) {
-    next.recommendedNext = "continue"
-    const reason = "Archive was withheld because every persisted trust dimension must pass; gaps remain visible."
-    if (!next.evidenceGaps.includes(reason)) next.evidenceGaps.push(reason)
-  }
-  return { gateFailed, checkpoint: next }
-}
 // END DELEGATION GATE PURE
 
 // BEGIN DELEGATION ARTIFACT CHECK
@@ -744,24 +648,6 @@ const MAX_AGENT_CALLS = 40
 function touchesHighRiskArea(intent, archaeology) {
   const text = (intent + ' ' + JSON.stringify(archaeology || {})).toLowerCase()
   return HIGH_RISK_KEYWORDS.some(kw => text.includes(kw))
-}
-
-function countNamedFiles(text) {
-  return (text?.match(/\b[\w.-]+\.[A-Za-z0-9]+\b/g) || []).length
-}
-
-function isTrivialChange(intent, boundaryDecision = null) {
-  if (countNamedFiles(intent) > 3) return false
-
-  const expansive = /\b(all|every|multiple|many|several|each|restructure|reorganize)\b/i
-  if (expansive.test(intent)) return false
-
-  if (boundaryDecision && countNamedFiles(boundaryDecision.answer || '') > 3) {
-    return false
-  }
-
-  const trivial = /^(fix typo|doc-only|doc update|readme|changelog|comment|format|cleanup import|remove dead code)\b/i
-  return trivial.test(intent.trim())
 }
 
 function migrateEvidenceFormat(evidenceContent) {
@@ -1780,7 +1666,9 @@ const proposal = await agent(
    5. **Evidence required** — what observable checks make completion credible
    6. **Stop conditions** — what would pause apply and require intent revision
    7. **Decision ledger** - meaningful decisions with owner, risk, basis, alternatives, reversibility, proof signal, override path, and status
-   8. **Risk routing** - hard high-risk triggers, user-routed decisions, and agent-owned low-risk decisions
+   8. **Risk routing** - hard high-risk triggers, user-routed authority
+      decisions, and Agent-owned decisions (including reversible high-risk work
+      explicitly covered by ready Delegated Decisions)
    9. **Attention report** - must-read, needs-glance, and collapsed ledger
    10. **Basis** — grill ran? debate ran? findings file path (if run)
    11. **Inherits-from** — prior change IDs that influenced this proposal
@@ -1797,7 +1685,11 @@ const proposal = await agent(
    - Never silently rewrite Authorized Outcome or Hard Constraints. Preserve
      needs-human when the authorized owner has not resolved a consequential
      challenge.
-   - Hard high-risk triggers from ARTIFACT_CONTRACT.md must route to the user.
+   - Hard high-risk triggers from ARTIFACT_CONTRACT.md must be must-read and
+     cannot be downgraded. They route to the user only when ownership is
+     user/shared, they cross Authorized Outcome or Hard Constraints, they need
+     undelegated acceptance/risk authority, or they create an irreversible
+     external effect. `high` alone does not manufacture a user decision.
    - Low-risk agent-owned decisions may be collapsed in the attention report, but must remain in decisionLedger.
    - Open questions carry forward explicitly, not buried in confident prose.
    - If implementation tasks are included, write as VERTICAL SLICES (one slice = one provable behavior).

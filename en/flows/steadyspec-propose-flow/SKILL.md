@@ -71,7 +71,9 @@ existing-system and greenfield shapes.
 
 ## Hardening the intent
 
-Before writing artifacts, the intent must be sharpened. Per CON-9 half-auto, ask the user "ready to harden intent? auto / step-through / skip" and proceed accordingly.
+Before writing artifacts, sharpen the intent. A plain propose request authorizes
+this reversible hardening pass; do not ask for a mode choice. Stop only for a
+source-irreducible product, domain, risk, or authority decision.
 
 The hardening pass MUST produce a delegation boundary as defined by
 `ARTIFACT_CONTRACT.md`: Authorized Outcome, Hard Constraints, Challengeable
@@ -101,7 +103,13 @@ direction forks; real debate-mode reviewer execution requires
 
 1. **Grill the decision tree.** The situation calls for `steadyspec-grill` - surface this; let the agent reach for grill based on its description. Grill closes when the decision tree is hardened OR the user explicitly accepts vague-with-noted-risk.
 2. **Create initial responsibility records.** Before debate routing, draft decision ledger entries for meaningful proposal decisions: scope, non-goals, proof strategy, interface/runtime behavior, accepted uncertainty, and any user-owned value/risk call. Each entry records owner (`agent` / `user` / `shared`), risk level, risk basis, reversibility, proof signal, override path, alternatives, and status.
-3. **Route risk.** High-risk decisions must be user-visible. The agent may classify extra decisions as medium/high, but may not downgrade hard high-risk triggers from `ARTIFACT_CONTRACT.md`: public API/CLI/runtime interface, migration/storage/data-loss, security/auth/permission/secret/sandbox/network boundary, deletion/removal/narrowing, contradiction with proposal boundary/non-goal/stop condition/accepted debt, change spanning three or more modules/layers, re-slicing that changes scope/proof/user-visible outcome, or archive claims that turn fallback/debt into proof.
+3. **Route risk.** High-risk decisions must be user-visible. The agent may
+   classify extra decisions as medium/high, but may not downgrade the hard
+   triggers in `ARTIFACT_CONTRACT.md`. A hard trigger is must-read, not
+   automatically user-owned: keep reversible technical work Agent-owned when
+   ready Delegated Decisions unambiguously cover it. Route to the user only for
+   an outcome/hard-constraint change, undelegated acceptance or risk authority,
+   an irreversible external effect, or an unsafe recovery boundary.
 4. **Detect debate-needed conditions.** Run debate when ANY of:
    - **fork**: grill found two or more candidate directions both supported by evidence
    - **high-risk area**: intent touches architecture, data model, public api, migration, or security
@@ -122,9 +130,8 @@ direction forks; real debate-mode reviewer execution requires
 
 ## Writing the proposal artifact
 
-Per CON-9 half-auto, ask the user "ready to write proposal artifacts? auto / step-through / skip / cancel-keeping-grill-and-debate".
-
-On auto / step-through:
+A plain propose request authorizes writing its bounded proposal artifacts after
+the path preflight passes. Step through only when explicitly requested.
 
 1. Write to `<substrate>/changes/<NNN>-<slug>/proposal.md` (or substrate's
    equivalent). The proposal contains, at minimum: the intent (in the user's
@@ -174,7 +181,10 @@ The verb's report contains:
 - **FM-invented-decisions:** the proposal must not contain decisions that exploration / grill / debate / user confirmation did not justify. If a field needs filling and no source justifies a value, leave the field marked "unresolved" rather than synthesize.
 - **FM-confident-language-over-uncertainty:** open questions and unresolved findings carry forward into the proposal explicitly, not buried in confident artifact prose.
 - **FM-horizontal-tasks:** if implementation tasks are needed in the proposal, write them as vertical slices (one slice = one provable behavior). Do not write tasks as horizontal layers (DB → service → UI in sequence) when one vertical slice could prove the behavior end-to-end.
-- **FM-risk-hidden-in-agent-choice:** a proposal must not hide high-risk decisions behind agent-owned "implementation detail" language. If a hard high-risk trigger applies, route the decision to the user and mark it must-read.
+- **FM-risk-hidden-in-agent-choice:** a proposal must not hide high-risk
+  decisions behind Agent-owned “implementation detail” language. Mark every
+  hard trigger must-read, then assign ownership from the actual delegation;
+  `high` alone is not authority to interrupt the user.
 - **FM-prompt-as-monolithic-purpose:** do not freeze a user's suggested means or
   questionable factual premise into Authorized Outcome merely because it was
   written in the same sentence. Preserve the source prompt, classify the

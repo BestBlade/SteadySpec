@@ -9,7 +9,12 @@ SteadySpec verify verb. Runs a trust checkpoint without archiving:
 
 On every substrate, run `steadyspec delegation-check --change <repo-relative-change-path> --phase verify --json`; non-zero blocks verified/archive recommendations. It directly checks structural delegation lineage, not semantic truth or actor authentication.
 
-For Level 2-3, also run `steadyspec grounding check --change <repo-relative-change-path> --phase verify --json`. Record Grounding Match separately from Intent Match and Evidence Credibility. It cannot pass with an unreconciled/blocked state, a known parallel/owner/dependency/compatibility mismatch, or a non-zero repository-fact question, repository-fact rescue, or major structural reset count. Packet completeness and honest drift history are not delivery value or causal proof.
+For Level 2-3, also run `steadyspec grounding check --change <repo-relative-change-path> --phase verify --json`. Record Grounding Match separately from Intent Match and Evidence Credibility. It cannot pass with an unreconciled/blocked state, a superseded/parallel candidate path, an owner/dependency/compatibility mismatch, or an unplanned persistent concept. Question/rescue/reset counts are telemetry: a non-zero reset excludes a first-direction-prevention claim but does not permanently fail a restored and freshly proven CLEAN candidate. Packet completeness and honest drift history are not delivery value or causal proof.
+
+If opted-in Closure reports `candidate-invalidated`, run its exact
+`--restore-invalidated` recovery and atomic reset automatically. Candidate
+failure does not cancel the delegated goal. Surface a question only when the
+result explicitly has `attentionRequired=true`.
 
 1. output-vs-authorized-outcome and hard-constraints review, including delegation/challenge resolution
 2. evidence credibility review

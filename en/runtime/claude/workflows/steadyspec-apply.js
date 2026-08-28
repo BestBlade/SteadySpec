@@ -1,6 +1,6 @@
 // SteadySpec apply-flow as deterministic Workflow script.
-// Replaces agent-inferred orchestration with explicit per-slice loop,
-// proof-gated execution, drift detection, and evidence recording.
+// Replaces agent-inferred orchestration with an explicit RED -> GREEN -> CLEAN
+// slice loop, candidate invalidation, and evidence recording.
 //
 // Invocation: /steadyspec:apply <change-id>
 //
@@ -9,12 +9,11 @@
 
 export const meta = {
   name: 'steadyspec-apply',
-  description: 'SteadySpec apply verb as deterministic workflow — slice-by-slice implementation with proof-gated execution, drift detection, and evidence recording',
+  description: 'SteadySpec apply verb as deterministic workflow — slice-by-slice RED -> GREEN -> CLEAN with candidate invalidation and evidence recording',
   phases: [
     { title: 'Gather', detail: 'Read proposal, evidence, and drift signals for the change' },
-    { title: 'Slice', detail: 'Execute proof-gated implementation slices one at a time' },
+    { title: 'Slice', detail: 'Execute RED -> GREEN -> CLEAN slices one at a time' },
     { title: 'Verify', detail: 'Re-run proof signals for already-complete slices (retroactive mode)' },
-    { title: 'Refactor', detail: 'Consolidate code across slices after all proofs pass (TDD discipline #4)' },
     { title: 'Evidence', detail: 'Record evidence and handle drift per slice' },
     { title: 'Report', detail: 'Compose apply report with slices, drift events, and next action' },
   ],
@@ -89,10 +88,6 @@ function authorityRefParts(value) {
 
 function concreteAuthorityRef(value) {
   return authorityRefParts(value) !== null
-}
-
-function docsProposalSchemaPrefix(substrate) {
-  return substrate === "docs" ? "schemaVersion: 2\n\n" : ""
 }
 
 function canonicalActiveChangePath(value) {
@@ -209,50 +204,6 @@ function delegationGateErrors(boundary, requireReady) {
   return [...new Set(errors)]
 }
 
-function archiveDelegationGate(boundary, trustCheckpoint) {
-  const delegationErrors = delegationGateErrors(boundary, true)
-  const trust = trustCheckpoint && typeof trustCheckpoint === "object"
-    ? trustCheckpoint
-    : { present: false, delegationReview: "missing", recommendedNext: "missing", sourcePath: "" }
-  const trustErrors = []
-  if (trust.present !== true) trustErrors.push("trust-checkpoint-missing")
-  for (const [field, value] of Object.entries({
-    "intent-match": trust.intentMatch,
-    "delegation-review": trust.delegationReview,
-    "evidence-credibility": trust.evidenceCredibility,
-    "risk-routing-review": trust.riskRoutingReview,
-    "debt-fallback-visibility": trust.debtFallbackVisibility,
-  })) if (value !== "pass") trustErrors.push(`${field}-${value || "missing"}`)
-  if (trust.recommendedNext !== "archive") trustErrors.push(`trust-recommended-next-${trust.recommendedNext || "missing"}`)
-  return { gateFailed: delegationErrors.length > 0 || trustErrors.length > 0, delegationErrors, trustErrors, trust }
-}
-
-function finalizeDelegationCheckpoint(initialErrors, checkpoint) {
-  const next = {
-    ...checkpoint,
-    pendingUserDecisions: [...(checkpoint.pendingUserDecisions || [])],
-    evidenceGaps: [...(checkpoint.evidenceGaps || [])],
-  }
-  const gateValues = [next.intentMatch, next.delegationReview, next.evidenceCredibility, next.riskRoutingReview, next.debtFallbackVisibility]
-  const hardBlocked = gateValues.some((value) => value === "blocked" || value === "misclassified")
-  const pendingDecision = next.pendingUserDecisions.length > 0
-  const gateFailed = (initialErrors || []).length > 0 || hardBlocked || pendingDecision
-  if (gateFailed) {
-    if ((initialErrors || []).length > 0) {
-      next.intentMatch = "blocked"
-      next.delegationReview = "blocked"
-    }
-    const reOpen = (initialErrors || []).length > 0 || [next.intentMatch, next.delegationReview, next.riskRoutingReview].some((value) => value === "blocked" || value === "misclassified")
-    next.recommendedNext = reOpen ? "re-open-intent" : "stop"
-    const reason = `Trust gate failed: ${[...(initialErrors || []), ...(hardBlocked ? ["blocked-or-misclassified-trust-dimension"] : []), ...(pendingDecision ? ["pending-user-decision"] : [])].join(", ")}.`
-    if (!next.pendingUserDecisions.includes(reason)) next.pendingUserDecisions.push(reason)
-  } else if (next.recommendedNext === "archive" && gateValues.some((value) => value !== "pass")) {
-    next.recommendedNext = "continue"
-    const reason = "Archive was withheld because every persisted trust dimension must pass; gaps remain visible."
-    if (!next.evidenceGaps.includes(reason)) next.evidenceGaps.push(reason)
-  }
-  return { gateFailed, checkpoint: next }
-}
 // END DELEGATION GATE PURE
 
 // BEGIN DELEGATION ARTIFACT CHECK
@@ -305,13 +256,14 @@ const GROUNDING_COMMAND_OBSERVATION_SCHEMA = {
   required: ['executedArgv', 'exitCode', 'stdout', 'stderr', 'extraCommands'],
 }
 
-async function runGroundingTransaction(action, changeRoot, workflowPhase, sliceId = '') {
+async function runGroundingTransaction(action, changeRoot, workflowPhase, sliceId = '', reason = '') {
   const argv = ['steadyspec', 'grounding', action, '--change', changeRoot]
   if (action === 'prepare' || action === 'check') argv.push('--phase', 'apply')
-  if (action === 'slice-start' || action === 'slice-reconcile') argv.push('--slice', sliceId)
+  if (action.startsWith('slice-')) argv.push('--slice', sliceId)
+  if (action === 'slice-invalidate') argv.push('--reason', reason)
   argv.push('--json')
   const observation = await agent(
-    `Execute exactly one SteadySpec grounding process without a shell. This command may mutate only its declared machine grounding artifact when action is prepare, slice-start, or slice-reconcile.\n\nEXACT ARGV JSON:\n${JSON.stringify(argv)}\n\nDo not run any other command. Return exact argv, exit code, stdout, stderr, and extraCommands=true if anything else ran.`,
+    `Execute exactly one SteadySpec grounding process without a shell. This command may mutate only its declared machine grounding artifact when action is prepare, slice-start, slice-invalidate, slice-restore, or slice-reconcile.\n\nEXACT ARGV JSON:\n${JSON.stringify(argv)}\n\nDo not run any other command. Return exact argv, exit code, stdout, stderr, and extraCommands=true if anything else ran.`,
     { label: `grounding-${action}-${sliceId || 'apply'}`, phase: workflowPhase, schema: GROUNDING_COMMAND_OBSERVATION_SCHEMA },
   )
   const errors = []
@@ -330,6 +282,76 @@ async function runGroundingTransaction(action, changeRoot, workflowPhase, sliceI
   return { ok: errors.length === 0, errors, report, observationBoundary: 'exact-process-observation-by-agent-not-host-attestation' }
 }
 // END GROUNDING TRANSACTION CHECK
+
+// BEGIN CANDIDATE TRANSACTION CHECK
+async function runCandidateTransaction(action, changeRoot, workflowPhase, sliceId, paths = [], reason = '') {
+  const argv = ['steadyspec', 'candidate', action, '--change', changeRoot, '--slice', sliceId]
+  if (action === 'start') for (const candidatePath of paths) argv.push('--path', candidatePath)
+  if (action === 'invalidate') argv.push('--reason', reason)
+  argv.push('--json')
+  const observation = await agent(
+    `Execute exactly one SteadySpec Candidate transaction without a shell. It may write only .steadyspec/runtime, except restore may restore the exact declared implementation-path bytes captured by start.\n\nEXACT ARGV JSON:\n${JSON.stringify(argv)}\n\nDo not run any other command. Return exact argv, exit code, stdout, stderr, and extraCommands=true if anything else ran.`,
+    { label: `candidate-${action}-${sliceId}`, phase: workflowPhase, schema: GROUNDING_COMMAND_OBSERVATION_SCHEMA },
+  )
+  const errors = []
+  if (!observation || JSON.stringify(observation.executedArgv) !== JSON.stringify(argv)) errors.push('candidate-command-argv-mismatch')
+  if (observation?.extraCommands !== false) errors.push('candidate-command-extra-command')
+  if (String(observation?.stderr || '').trim()) errors.push('candidate-command-stderr-not-empty')
+  let report = null
+  try { report = JSON.parse(observation?.stdout || '') } catch (error) { errors.push('candidate-command-json-invalid') }
+  if (observation?.exitCode !== 0 || report?.ok !== true) errors.push(`candidate-${action}-not-ready`)
+  const expectedChangePath = String(changeRoot || '').replace(/\\/g, '/').replace(/^\.\//, '')
+  if (report?.changePath && report.changePath !== expectedChangePath) errors.push('candidate-command-change-identity-mismatch')
+  if (report?.sliceId && report.sliceId !== sliceId) errors.push('candidate-command-slice-identity-mismatch')
+  if (typeof report?.attentionRequired !== 'boolean' || !Array.isArray(report?.errors)) errors.push('candidate-command-report-shape-invalid')
+  return { ok: errors.length === 0, errors, report, observationBoundary: 'exact-process-observation-by-agent-not-host-attestation' }
+}
+
+function normalizedCandidatePaths(values) {
+  return [...new Set((values || []).map(value => String(value || '').replace(/\\/g, '/').replace(/^\.\//, '').trim()).filter(Boolean))].sort()
+}
+
+async function recoverCandidateTransaction(changeRoot, workflowPhase, sliceId, reason, groundingRequired, groundingStateStatus) {
+  let status = await runCandidateTransaction('status', changeRoot, workflowPhase, sliceId)
+  let report = status.report
+  if (!report || report.status === 'absent') {
+    return { ok: false, attentionRequired: true, recoveryOwner: 'human-or-forensics', errors: [...status.errors, 'candidate-snapshot-absent'], report }
+  }
+  if (report.status === 'active' || report.status === 'committed') {
+    const invalidated = await runCandidateTransaction('invalidate', changeRoot, workflowPhase, sliceId, [], reason)
+    if (!invalidated.ok || invalidated.report?.attentionRequired === true) {
+      return { ok: false, attentionRequired: true, recoveryOwner: invalidated.report?.recoveryOwner || 'human-or-forensics', errors: invalidated.errors, report: invalidated.report }
+    }
+    report = invalidated.report
+  }
+  if (groundingRequired && groundingStateStatus === 'slice-active') {
+    const groundingInvalidated = await runGroundingTransaction('slice-invalidate', changeRoot, workflowPhase, sliceId, reason)
+    if (!groundingInvalidated.ok) {
+      return { ok: false, attentionRequired: false, recoveryOwner: 'agent', errors: groundingInvalidated.errors, report, groundingReport: groundingInvalidated.report }
+    }
+    groundingStateStatus = 're-ground-required'
+  }
+  if (report.status === 'invalidated') {
+    const restored = await runCandidateTransaction('restore', changeRoot, workflowPhase, sliceId)
+    if (!restored.ok || restored.report?.attentionRequired === true) {
+      return { ok: false, attentionRequired: true, recoveryOwner: restored.report?.recoveryOwner || 'human-or-forensics', errors: restored.errors, report: restored.report }
+    }
+    report = restored.report
+  }
+  if (report.status !== 'restored') {
+    return { ok: false, attentionRequired: true, recoveryOwner: 'human-or-forensics', errors: [`candidate-recovery-state-${report.status || 'unknown'}`], report }
+  }
+  let groundingReport = null
+  if (groundingRequired) {
+    const groundingRestored = await runGroundingTransaction('slice-restore', changeRoot, workflowPhase, sliceId)
+    groundingReport = groundingRestored.report
+    if (!groundingRestored.ok) {
+      return { ok: false, attentionRequired: groundingRestored.report?.attentionRequired !== false, recoveryOwner: groundingRestored.report?.recoveryOwner || 'human-or-forensics', errors: groundingRestored.errors, report, groundingReport }
+    }
+  }
+  return { ok: true, attentionRequired: false, recoveryOwner: 'agent', report, groundingReport, action: 'start-fresh-candidate' }
+}
+// END CANDIDATE TRANSACTION CHECK
 
 const CHANGE_CONTEXT_SCHEMA = {
   type: 'object',
@@ -472,9 +494,13 @@ const SLICE_RESULT_SCHEMA = {
     reSliceOwner: { type: 'string', enum: ['agent', 'user', 'shared', ''] },
     driftDetected: { type: 'boolean' },
     driftDetail: { type: 'string' },
-    driftOption: { type: 'string', enum: ['patch-intent', 'accept-limitation', 'revert-slice', 'stop', ''] },
+    candidateDisposition: { type: 'string', enum: ['clean', 'local-repair', 'invalidate', ''] },
+    externalSideEffects: { type: 'boolean' },
+    externalSideEffectDetail: { type: 'string' },
+    recoveryOwner: { type: 'string', enum: ['agent', 'user', 'shared'] },
+    freshCandidateStrategy: { type: 'string' },
   },
-  required: ['sliceIndex', 'proofSignal', 'proofResult'],
+  required: ['sliceIndex', 'proofSignal', 'proofResult', 'externalSideEffects', 'externalSideEffectDetail', 'recoveryOwner', 'freshCandidateStrategy'],
 }
 
 const EVIDENCE_ENTRY_SCHEMA = {
@@ -503,17 +529,21 @@ const EVIDENCE_PATH_CHECK_SCHEMA = {
   required: ['valid', 'resolvedPath', 'parentCreatable', 'crossChangeConflict', 'reason'],
 }
 
-const DRIFT_PATCH_SCHEMA = {
+const SLICE_CLEAN_SCHEMA = {
   type: 'object',
   properties: {
-    valid: { type: 'boolean' },
-    reason: { type: 'string' },
-    patchType: { type: 'string', enum: ['expansion', 'forbidden-narrow', 'forbidden-remove'] },
-    affectedField: { type: 'string', enum: ['boundary.inScope', 'boundary.outOfScope', 'nonGoals', 'stopConditions', 'evidenceRequired'] },
-    beforeValue: { type: 'string' },
-    afterValue: { type: 'string' },
+    clean: { type: 'boolean' },
+    targetUnchanged: { type: 'boolean' },
+    proofUnchanged: { type: 'boolean' },
+    oneAuthoritativePath: { type: 'boolean' },
+    noUnplannedPersistentConcepts: { type: 'boolean' },
+    removed: { type: 'array', items: { type: 'string' } },
+    blockers: { type: 'array', items: { type: 'string' } },
+    proofCommand: { type: 'string' },
+    proofResult: { type: 'string', enum: ['pass', 'fail', 'blocked'] },
+    outputSummary: { type: 'string' },
   },
-  required: ['valid', 'reason'],
+  required: ['clean', 'targetUnchanged', 'proofUnchanged', 'oneAuthoritativePath', 'noUnplannedPersistentConcepts', 'removed', 'blockers', 'proofCommand', 'proofResult', 'outputSummary'],
 }
 
 // BEGIN EVIDENCE CONTINUITY PURE
@@ -1048,15 +1078,13 @@ function evidenceVerificationPolicy(view) {
   return { evidenceCredibility: "pass", archiveAllowed: true, requiredNext: "archive", gaps: [] }
 }
 
-function applyEvidenceRouting(sliceResults, pendingSliceCount, processedSliceCount, stopRequested, docsStatus, mergedEvidencePolicy) {
+function applyEvidenceRouting(sliceResults, pendingSliceCount, processedSliceCount, docsStatus, mergedEvidencePolicy) {
   const results = (sliceResults || []).map((entry) => String(entry && entry.proofResult || ""))
   const invalidResults = results.filter((result) => !EVIDENCE_RESULT_VALUES.includes(result))
   const nonPassingCount = results.filter((result) => result !== "pass").length
   const remainingCount = Math.max(0, Number(pendingSliceCount || 0) - Number(processedSliceCount || 0) + nonPassingCount)
   if (invalidResults.length > 0) return { route: "stop", reason: "invalid-proof-result", remainingCount }
-  if (stopRequested || results.some((result) => result === "fail" || result === "drift")) {
-    return { route: "stop", reason: stopRequested ? "stop-requested" : "non-passing-proof", remainingCount }
-  }
+  if (results.some((result) => result === "fail" || result === "drift")) return { route: "stop", reason: "non-passing-proof", remainingCount }
   if (mergedEvidencePolicy && mergedEvidencePolicy.requiredNext === "stop") {
     return { route: "stop", reason: "merged-evidence-not-archive-ready", remainingCount }
   }
@@ -1084,42 +1112,6 @@ function evidenceReadbackMatches(intended, actual) {
 
 // === Helpers ===
 
-function detectDrift(proofResult, sliceImpl, proposal) {
-  // Drift = FAIL because intent/boundary/validation was wrong, not because impl is incomplete
-  if (proofResult !== 'fail') return false
-
-  // Check against stop conditions
-  for (const cond of proposal.stopConditions || []) {
-    if (sliceImpl.toLowerCase().includes(cond.toLowerCase())) return true
-  }
-
-  // Check if implementation touched out-of-scope areas
-  for (const outItem of proposal.boundary?.outOfScope || []) {
-    if (sliceImpl.toLowerCase().includes(outItem.toLowerCase())) return true
-  }
-
-  return false
-}
-
-function tableEscape(value) {
-  return String(value || 'None').replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>')
-}
-
-function renderEvidenceEntry(entry) {
-  return `## Slice ${entry.sliceIndex}: ${entry.behavior}
-
-| Field | Value |
-|-------|-------|
-| Proof Command | ${tableEscape(entry.proofCommand)} |
-| Result | ${tableEscape(entry.result)} |
-| Output Summary | ${tableEscape(entry.outputSummary)} |
-| Coverage Limit | ${tableEscape(entry.coverageLimit)} |
-| Linked Decisions | ${tableEscape(entry.linkedDecisionIds)} |
-| Fallback | ${tableEscape(entry.fallback)} |
-| Accepted Debt | ${tableEscape(entry.acceptedDebt)} |
-`
-}
-
 function validateEvidenceEntry(entry) {
   return EVIDENCE_ENTRY_SCHEMA.required.every(field => typeof entry[field] === 'string' && entry[field].length > 0)
     && EVIDENCE_ENTRY_SCHEMA.properties.result.enum.includes(entry.result)
@@ -1129,119 +1121,6 @@ function evidenceTableLooksValid(content) {
   const rowCount = (content.match(/^\| .* \| .* \|$/gm) || []).length
   return content.includes('| Field | Value |') && rowCount >= 7
 }
-
-// BEGIN HUMAN DECISION TRANSACTION OBSERVATION PURE
-const HUMAN_TRANSACTION_OUTPUT_KEYS = [
-  "schemaVersion", "contractVersion", "status", "action", "exitCode", "kind", "changeId", "changeRoot",
-  "decisionId", "pendingPath", "bindingHash", "pendingHash",
-  "decisionBindingValid", "domainMutation", "postconditions", "errors", "warnings",
-]
-const HUMAN_TRANSACTION_OBSERVATION_SCHEMA = {
-  type: 'object',
-  additionalProperties: false,
-  properties: {
-    executedArgv: { type: 'array', items: { type: 'string' } },
-    exitCode: { type: 'number' },
-    stdout: { type: 'string' },
-    stderr: { type: 'string' },
-    requestPath: { type: 'string' },
-    requestReadback: { type: 'string' },
-    extraCommands: { type: 'boolean' },
-  },
-  required: ['executedArgv', 'exitCode', 'stdout', 'stderr', 'requestPath', 'requestReadback', 'extraCommands'],
-}
-
-function canonicalHumanTransactionValue(value) {
-  if (value === null || typeof value === "string" || typeof value === "boolean" || Number.isSafeInteger(value)) return value
-  if (Array.isArray(value)) return value.map(canonicalHumanTransactionValue)
-  if (!value || typeof value !== "object") throw new Error("non-canonical transaction value")
-  const result = {}
-  for (const key of Object.keys(value).sort()) result[key] = canonicalHumanTransactionValue(value[key])
-  return result
-}
-
-function canonicalHumanTransactionJson(value) {
-  return JSON.stringify(canonicalHumanTransactionValue(value))
-}
-
-function humanTransactionDecisionPath(decisionId) {
-  return /^[a-f0-9]{32}$/.test(decisionId || "")
-    ? `.steadyspec/human-transactions/${decisionId}/decision.json`
-    : ""
-}
-
-function humanTransactionArgv(action, kind, changeRoot, requestPath, decisionId) {
-  if (action === "prepare") return ["steadyspec", "internal", "human-transaction", "prepare", "--kind", kind, "--change", changeRoot, "--request", requestPath, "--json"]
-  if (action === "status") return ["steadyspec", "internal", "human-transaction", "status", "--decision-id", decisionId, "--json"]
-  if (action === "commit" || action === "cancel") return ["steadyspec", "internal", "human-transaction", action, "--decision-id", decisionId, "--decision-record", humanTransactionDecisionPath(decisionId), "--json"]
-  return []
-}
-
-function validateHumanTransactionObservation(observation, expected) {
-  const errors = []
-  if (!observation || typeof observation !== "object") return { ok: false, errors: ["transaction-observation-missing"], result: null }
-  if (canonicalHumanTransactionJson(observation.executedArgv || []) !== canonicalHumanTransactionJson(expected.argv)) errors.push("transaction-argv-mismatch")
-  if (observation.extraCommands !== false) errors.push("transaction-extra-command-observed")
-  if (observation.stderr !== "") errors.push("transaction-stderr-not-empty")
-  if (observation.requestPath !== (expected.requestPath || "")) errors.push("transaction-request-path-mismatch")
-  if (expected.requestJson && (() => {
-    try { return canonicalHumanTransactionJson(JSON.parse(observation.requestReadback)) !== canonicalHumanTransactionJson(expected.requestJson) } catch (error) { return true }
-  })()) errors.push("transaction-request-readback-mismatch")
-  let result = null
-  try {
-    const trimmed = typeof observation.stdout === "string" ? observation.stdout.trim() : ""
-    result = JSON.parse(trimmed)
-  } catch (error) {
-    errors.push("transaction-stdout-not-single-json")
-  }
-  if (result) {
-    if (Object.keys(result).sort().join(",") !== [...HUMAN_TRANSACTION_OUTPUT_KEYS].sort().join(",")) errors.push("transaction-output-fields-invalid")
-    if (result.schemaVersion !== 1 || result.contractVersion !== 1) errors.push("transaction-output-version-invalid")
-    if (result.kind !== expected.kind) errors.push("transaction-output-kind-mismatch")
-    if (result.changeId !== expected.changeId) errors.push("transaction-output-change-id-mismatch")
-    if (typeof expected.changeRoot !== "string" || expected.changeRoot.length === 0 || result.changeRoot !== expected.changeRoot) errors.push("transaction-output-change-root-mismatch")
-    if (typeof result.changeRoot !== "string" || !result.changeRoot || result.changeRoot.startsWith("/") || result.changeRoot.includes("\\") || result.changeRoot.split("/").some((part) => !part || part === "." || part === "..")) errors.push("transaction-output-change-root-invalid")
-    if (!Number.isInteger(observation.exitCode) || observation.exitCode !== result.exitCode) errors.push("transaction-exit-mismatch")
-    const decisionId = expected.decisionId || result.decisionId
-    if (!/^[a-f0-9]{32}$/.test(decisionId || "") || result.decisionId !== decisionId) errors.push("transaction-decision-id-invalid")
-    if (result.pendingPath !== `.steadyspec/human-transactions/${decisionId}/pending.json`) errors.push("transaction-pending-path-invalid")
-    if (!/^sha256:[a-f0-9]{64}$/.test(result.bindingHash || "") || !/^sha256:[a-f0-9]{64}$/.test(result.pendingHash || "")) errors.push("transaction-binding-hash-invalid")
-    if (!result.postconditions || typeof result.postconditions !== "object" || Array.isArray(result.postconditions)) errors.push("transaction-postconditions-invalid")
-    if (!Array.isArray(result.errors) || !Array.isArray(result.warnings)) errors.push("transaction-diagnostics-invalid")
-  }
-  return {
-    ok: errors.length === 0,
-    errors,
-    result,
-    requestReadback: observation.requestReadback,
-    observationBoundary: "agent-mediated-process-observation-not-host-attestation-or-human-identity-proof",
-  }
-}
-
-async function invokeHumanTransaction(expected, requestInstructions, phaseName) {
-  const observation = await agent(
-    `Execute exactly one SteadySpec internal transaction process without a shell.
-
-     EXACT ARGV JSON:
-     ${JSON.stringify(expected.argv)}
-
-     REQUEST INSTRUCTIONS:
-     ${requestInstructions || "No request file write is allowed for this action."}
-
-     RULES:
-     1. Execute exactly the argv array above as one process. Do not run any other command.
-     2. Do not infer success. Capture exact process exit code, stdout, and stderr.
-     3. For prepare, write only the declared untrusted request path, read it back exactly,
-        then run the helper. The helper-generated pending record is the authority carrier.
-     4. For status/commit/cancel, do not create or modify decision.json.
-     5. Return requestPath/requestReadback as empty strings when there is no request.
-     6. extraCommands must be true if anything beyond the one request write/readback and
-        exact helper process occurred. Agent output is only a host observation, not attestation.`,
-    { label: `human-transaction-${expected.action}`, phase: phaseName, schema: HUMAN_TRANSACTION_OBSERVATION_SCHEMA }
-  )
-  return validateHumanTransactionObservation(observation, expected)
-}
-// END HUMAN DECISION TRANSACTION OBSERVATION PURE
 
 // === Main ===
 
@@ -1254,74 +1133,6 @@ if (!changeId) {
 }
 
 log(`Change ID: ${changeId}`)
-
-let resumedIntentTransaction = null
-if (args.transactionAction) {
-  const action = args.transactionAction
-  const decisionId = args.transactionDecisionId || ''
-  const expectedResumeRoot = args.changeDir ? `${String(args.changeDir).replace(/\/+$/, '')}/${changeId}` : ''
-  const argv = humanTransactionArgv(action, 'intent-expansion', '', '', decisionId)
-  if (!['status', 'commit', 'cancel'].includes(action) || !/^[a-f0-9]{32}$/.test(decisionId) || argv.length === 0 || !expectedResumeRoot) {
-    return { error: 'intent-transaction-resume-invalid', status: 'blocked', changeId, recommendedNext: 'Provide status, commit, or cancel with the exact 32-hex transactionDecisionId and an exact non-empty args.changeDir.' }
-  }
-  if (action !== 'status') {
-    const statusArgv = humanTransactionArgv('status', 'intent-expansion', '', '', decisionId)
-    const identity = await invokeHumanTransaction({ action: 'status', kind: 'intent-expansion', changeId, changeRoot: expectedResumeRoot, decisionId, argv: statusArgv, requestPath: '' }, '', 'Gather')
-    if (!identity.ok) {
-      return {
-        error: 'intent-transaction-identity-preflight-failed', status: 'blocked', changeId,
-        observationErrors: identity.errors, transaction: identity.result,
-        observationBoundary: identity.observationBoundary,
-        recommendedNext: 'Do not run commit/cancel. Supply the exact changeDir bound to this decisionId or inspect the pending record.',
-      }
-    }
-  }
-  const observed = await invokeHumanTransaction({ action, kind: 'intent-expansion', changeId, changeRoot: expectedResumeRoot, decisionId, argv, requestPath: '' }, '', 'Gather')
-  if (!observed.ok) {
-    return {
-      error: 'intent-transaction-observation-unknown', status: 'recovery-required', changeId,
-      observationErrors: observed.errors, transaction: observed.result,
-      observationBoundary: observed.observationBoundary,
-      recommendedNext: 'Inspect the exact pending/journal and retry only the same decisionId; do not write drift evidence from an uncertain observation.',
-    }
-  }
-  const transaction = observed.result
-  if (action === 'status') {
-    return {
-      changeId, status: transaction.status, transaction,
-      observationBoundary: observed.observationBoundary,
-      recommendedNext: transaction.status === 'needs-user' ? 'Record a real human decision bound to pending.json before exact commit/cancel.' : 'Follow only the helper action for this exact decisionId.',
-    }
-  }
-  if (action === 'cancel') {
-    const cancelled = ['cancelled', 'already-cancelled'].includes(transaction.status)
-      && transaction.action === 'none' && transaction.exitCode === 0
-      && transaction.decisionBindingValid === true && transaction.domainMutation === 'none'
-    return cancelled ? {
-      changeId, status: 'cancelled', transaction,
-      observationBoundary: observed.observationBoundary,
-      recommendedNext: 'The exact intent expansion was cancelled; no drift evidence was written.',
-    } : {
-      error: 'intent-transaction-cancel-not-terminal', status: transaction.status, changeId, transaction,
-      observationBoundary: observed.observationBoundary,
-      recommendedNext: 'Stop and inspect the exact transaction; do not write drift evidence.',
-    }
-  }
-  const post = transaction.postconditions || {}
-  const committed = ['committed', 'already-committed'].includes(transaction.status)
-    && transaction.action === 'proposal-readback-passed-write-drift-evidence' && transaction.exitCode === 0
-    && transaction.decisionBindingValid === true && transaction.domainMutation === 'proposal-insertion-committed'
-    && post.passed === true && post.oldBytesPreserved === true && post.onlyBoundInsertion === true
-    && post.filesystemState === 'proposal-expanded'
-  if (!committed) {
-    return {
-      error: 'intent-transaction-commit-not-terminal', status: transaction.status, changeId, transaction,
-      observationBoundary: observed.observationBoundary,
-      recommendedNext: 'Stop. Inspect status/journal and retry only the exact decisionId when the helper permits it; do not write drift evidence.',
-    }
-  }
-  resumedIntentTransaction = { decisionId, transaction, observationBoundary: observed.observationBoundary }
-}
 
 // ─── PHASE: Gather ───
 phase('Gather')
@@ -1395,23 +1206,20 @@ const context = await agent(
 )
 
 if (!context) {
-  return { error: 'context-gather-failed', changeId }
+  return { error: 'context-gather-failed', status: 'agent-recovery-required', attentionRequired: false, continuationOwner: 'agent', changeId, recommendedNext: 'AUTO-CONTINUE: retry repository context gathering or report the exact inaccessible resource.' }
 }
 
 const activeIdentity = deriveActiveChangeIdentity(changeId, context.substrateType, explicitChangeDir, context.changeDir)
 const activeIdentityErrors = activeChangeContextErrors(context, activeIdentity)
-if (resumedIntentTransaction && activeIdentity.ok && activeIdentity.activeRoot !== resumedIntentTransaction.transaction.changeRoot) {
-  activeIdentityErrors.push('transaction-active-change-root-mismatch')
-}
 if (activeIdentityErrors.length > 0) {
   return {
     error: 'active-change-identity-mismatch',
     status: 'blocked',
+    attentionRequired: false, continuationOwner: 'agent',
     changeId,
     identityErrors: [...new Set(activeIdentityErrors)],
     activeIdentity,
-    domainState: resumedIntentTransaction ? 'proposal-insertion-committed-evidence-not-written' : 'no-transaction-commit',
-    recommendedNext: 'Stop before support commands or writes. Restore the exact code-owned substrate/change path identity.',
+    recommendedNext: 'AUTO-CONTINUE: restore the exact code-owned substrate/change path identity before support commands or writes.',
   }
 }
 
@@ -1420,7 +1228,7 @@ const delegationErrors = delegationGateErrors(delegationBoundary, true)
 if (delegationErrors.length > 0) {
   return {
     error: 'delegation-boundary-not-ready',
-    status: 'blocked',
+    status: 'needs-user', attentionRequired: true, continuationOwner: 'human',
     changeId,
     delegationStatus: delegationBoundary.status || 'missing',
     delegationErrors,
@@ -1436,34 +1244,32 @@ const delegationArtifactCheck = await runDelegationArtifactCheck(
 if (!delegationArtifactCheck.ok) {
   return {
     error: 'delegation-artifact-check-failed',
-    status: 'blocked',
+    status: 'agent-recovery-required', attentionRequired: false, continuationOwner: 'agent',
     changeId,
     delegationErrors: delegationArtifactCheck.errors,
     delegationArtifactReport: delegationArtifactCheck.report,
     observationBoundary: delegationArtifactCheck.observationBoundary,
-    recommendedNext: 'Restore the active change delegation artifacts and authority targets before implementation.',
+    recommendedNext: 'AUTO-CONTINUE: restore the active change delegation artifacts and authority targets before implementation; escalate only a genuinely missing authority decision.',
   }
 }
 const delegationReadbackErrors = delegationBoundaryReadbackErrors(context.delegationBoundary, delegationArtifactCheck.report?.delegationBoundary)
 if (delegationReadbackErrors.length > 0) {
   return {
     error: 'delegation-boundary-readback-mismatch',
-    status: 'blocked',
+    status: 'agent-recovery-required', attentionRequired: false, continuationOwner: 'agent',
     changeId,
     delegationErrors: delegationReadbackErrors,
     observedDelegationBoundary: delegationArtifactCheck.report?.delegationBoundary || null,
-    recommendedNext: 'Stop. The gathered delegation boundary differs from the deterministic proposal readback; do not implement either interpretation.',
+    recommendedNext: 'AUTO-CONTINUE: re-read the deterministic proposal boundary; do not implement either mismatching interpretation.',
   }
 }
 
-if (context.changeId !== changeId || resumedIntentTransaction && context.proposalPath !== `${resumedIntentTransaction.transaction.changeRoot}/proposal.md`) {
+if (context.changeId !== changeId) {
   return {
-    error: 'transaction-change-identity-mismatch', status: 'blocked', changeId,
-    transaction: resumedIntentTransaction?.transaction || null,
+    error: 'change-identity-mismatch', status: 'agent-recovery-required', attentionRequired: false, continuationOwner: 'agent', changeId,
     gatheredChangeId: context.changeId,
     gatheredProposalPath: context.proposalPath,
-    domainState: resumedIntentTransaction ? 'proposal-insertion-committed-evidence-not-written' : 'no-transaction-commit',
-    recommendedNext: 'Stop. Do not attribute this transaction or write drift evidence to a different gathered change.',
+    recommendedNext: 'AUTO-CONTINUE: correct the gathered change identity before implementation or evidence writes.',
   }
 }
 
@@ -1471,13 +1277,13 @@ const evidenceIdentity = evidenceSourcePathPolicy(context.evidenceSource, contex
 if (!evidenceIdentity.ok) {
   return {
     error: 'evidence-source-identity-mismatch',
-    status: 'needs-user',
+    status: 'agent-recovery-required', attentionRequired: false, continuationOwner: 'agent',
     changeId,
     blockingErrors: evidenceIdentity.errors,
     sourcePath: evidenceIdentity.sourcePath,
     expectedPath: evidenceIdentity.expectedPath,
     derivedPath: evidenceIdentity.derivedPath,
-    recommendedNext: 'Restore the canonical evidence source identity before resuming apply; no implementation or evidence write was started.',
+    recommendedNext: 'AUTO-CONTINUE: restore the canonical evidence source identity before resuming apply; no implementation or evidence write was started.',
   }
 }
 
@@ -1488,12 +1294,12 @@ let priorEvidenceView = normalizeEvidenceDocument(context.evidenceSource)
 if (priorEvidenceView.blockingErrors.length > 0) {
   return {
     error: 'evidence-source-blocked',
-    status: 'needs-user',
+    status: 'agent-recovery-required', attentionRequired: false, continuationOwner: 'agent',
     changeId,
     evidencePath: context.evidenceSource?.path || context.evidencePath || null,
     evidenceGaps: priorEvidenceView.gaps,
     blockingErrors: priorEvidenceView.blockingErrors,
-    recommendedNext: 'Restore a complete readable evidence.md source before resuming apply; no implementation or evidence write was started.',
+    recommendedNext: 'AUTO-CONTINUE: restore a complete readable evidence.md source before resuming apply; no implementation or evidence write was started.',
   }
 }
 
@@ -1504,51 +1310,65 @@ log(`Slices: ${context.slices.length} total, ${context.slices.filter(s => s.stat
 // Process pending slices one at a time (TDD discipline: one behavior → one proof → one implementation)
 phase('Slice')
 
-const pendingSlices = resumedIntentTransaction ? [] : context.slices.filter(s => s.status === 'pending' || s.status === 'in-progress')
+const pendingSlices = context.slices.filter(s => s.status === 'pending' || s.status === 'in-progress')
 const sliceResults = []
-const driftEvents = resumedIntentTransaction ? [{
-  slice: 0,
-  type: 'intent-expansion',
-  detail: `Exact proposal insertion committed by transaction ${resumedIntentTransaction.decisionId}; semantic expansion remains human-owned.`,
-  action: `transaction-committed:${resumedIntentTransaction.decisionId}`,
-  timestamp: new Date().toISOString().slice(0, 19).replace('T', ' '),
-}] : []
+const driftEvents = []
 const reSliceEvents = []
-let stopRequested = false
+let continuation = null
+const committedCandidateSlices = new Set()
 
 let groundingCheckpoint = null
 if (context.groundingRequired && pendingSlices.length > 0) {
-  if (context.groundingStateStatus === 'invalid' || context.groundingStateStatus === 're-ground-required') {
+  if (context.groundingStateStatus === 'invalid') {
     return {
       error: 'grounding-state-blocked', status: 'blocked', changeId,
+      attentionRequired: false, continuationOwner: 'agent',
       groundingStateStatus: context.groundingStateStatus,
-      recommendedNext: 'Repair or legitimately re-ground the active change and prepare a new proposal/lock binding; do not continue consequential edits.',
+      recommendedNext: 'AUTO-CONTINUE: inspect and repair the invalid grounding record before consequential edits; ask the user only if authority or unrecoverable bytes are involved.',
     }
   }
-  if (context.groundingStateStatus === 'slice-active') {
-    const expectedResumeSlice = `slice-${pendingSlices[0]?.index}`
-    if (context.groundingActiveSliceId !== expectedResumeSlice) {
+  if (context.groundingStateStatus === 'slice-active' || context.groundingStateStatus === 're-ground-required') {
+    const activeSliceId = context.groundingActiveSliceId || `slice-${pendingSlices[0]?.index}`
+    const candidateStatus = await runCandidateTransaction('status', activeIdentity.activeRoot, 'Slice', activeSliceId)
+    if (context.groundingStateStatus === 'slice-active' && candidateStatus.report?.status === 'committed') {
+      groundingCheckpoint = { resumedCommittedCandidate: true, candidate: candidateStatus.report, activeSliceId }
+    } else {
+      const interrupted = await recoverCandidateTransaction(
+        activeIdentity.activeRoot, 'Slice', activeSliceId,
+        'interrupted-candidate-invalidated-before-fresh-strategy',
+        true, context.groundingStateStatus,
+      )
+      const attentionRequired = interrupted.attentionRequired === true
       return {
-        error: 'grounding-active-slice-mismatch', status: 'blocked', changeId,
-        activeSliceId: context.groundingActiveSliceId, expectedResumeSlice,
-        recommendedNext: 'Resume and reconcile the exact active slice before routing another slice.',
+        error: 'grounding-active-candidate-recovered',
+        status: interrupted.ok ? 'candidate-retry-ready' : attentionRequired ? 'needs-user' : 'agent-recovery-required',
+        attentionRequired,
+        continuationOwner: attentionRequired ? 'human' : 'agent',
+        changeId,
+        activeSliceId,
+        candidateRecovery: interrupted,
+        recommendedNext: interrupted.ok
+          ? `AUTO-CONTINUE /steadyspec:apply ${changeId}: start a fresh Candidate with a directionally distinct strategy; the goal delegation remains active.`
+          : attentionRequired
+            ? 'Inspect the unsafe or missing byte boundary before any overwrite; ask for human ownership only where the bytes or authority cannot be distinguished.'
+            : `AUTO-CONTINUE recovery for ${changeId}; do not ask the user to repeat a mechanical restoration step.`,
       }
     }
-    groundingCheckpoint = { resumedActiveSlice: true, sliceId: expectedResumeSlice }
-  } else {
+  } else if (!groundingCheckpoint) {
     groundingCheckpoint = await runGroundingTransaction('prepare', activeIdentity.activeRoot, 'Slice')
     if (!groundingCheckpoint.ok) {
       return {
         error: 'grounding-apply-prepare-failed', status: 'blocked', changeId,
+        attentionRequired: false, continuationOwner: 'agent',
         groundingErrors: groundingCheckpoint.errors, groundingReport: groundingCheckpoint.report,
         observationBoundary: groundingCheckpoint.observationBoundary,
-        recommendedNext: 'Restore a fresh proposal, grounding packet, and lock before implementation.',
+        recommendedNext: 'AUTO-CONTINUE: repair the proposal/grounding/lock mechanics or report the exact non-mechanical authority blocker; do not transfer repository investigation to the user.',
       }
     }
   }
 }
 
-for (let i = 0; i < pendingSlices.length && !stopRequested; i++) {
+for (let i = 0; i < pendingSlices.length && !continuation; i++) {
   const slice = pendingSlices[i]
   const groundingSliceId = `slice-${slice.index}`
   log(`--- Slice ${slice.index}: ${slice.behavior} ---`)
@@ -1576,7 +1396,22 @@ for (let i = 0; i < pendingSlices.length && !stopRequested; i++) {
      1. What exact proof signal will demonstrate this slice's behavior is met (test command, runtime check, fixture replay, manual check steps).
         ${slice.acceptanceCriteria ? 'The proof MUST verify each acceptance criterion from the spec. Map each criterion to a concrete check.' : ''}
      2. The coverage limit — what this proof does NOT prove.
-     3. The expected RED state (proof fails before implementation) and GREEN state (proof passes after).`,
+     3. The expected RED state (proof fails before implementation) and GREEN state (proof passes after).
+     4. The real product entry point exercised by this proof.
+     5. One plausible wrong shortcut that this proof would reject.
+     6. The exact repository-relative implementation files this candidate may
+        edit. Name files, not directories or globs; exclude proposal/evidence
+        control artifacts.
+     7. One coherent candidate strategy. If prior invalidation events exist,
+        it must be directionally distinct from their recorded recovery action:
+        ${JSON.stringify(context.priorDriftEvents || [])}
+
+     A same-session unit test, fixture, schema check, or self-authored validator
+     is construction feedback, not completion evidence by itself. Set
+     completionEligible=false when the proof does not exercise the real entry
+     point, cannot reject a plausible wrong shortcut, or its coverage limit
+     intersects the slice's authorized outcome or hard constraints. Do not
+     compensate by proposing more tests.`,
     { label: `slice-${slice.index}-define`, phase: 'Slice', schema: {
       type: 'object',
       properties: {
@@ -1585,21 +1420,89 @@ for (let i = 0; i < pendingSlices.length && !stopRequested; i++) {
         coverageLimit: { type: 'string' },
         expectedRed: { type: 'string' },
         expectedGreen: { type: 'string' },
+        realEntryPoint: { type: 'string' },
+        wrongShortcut: { type: 'string' },
+        completionEligible: { type: 'boolean' },
+        ineligibilityReason: { type: 'string' },
+        candidatePaths: { type: 'array', items: { type: 'string' } },
+        candidateStrategy: { type: 'string' },
       },
-      required: ['proofSignal', 'proofCommand', 'coverageLimit'],
+      required: ['proofSignal', 'proofCommand', 'coverageLimit', 'realEntryPoint', 'wrongShortcut', 'completionEligible', 'ineligibilityReason', 'candidatePaths', 'candidateStrategy'],
     }}
   )
 
   if (!proofDef) {
-    log(`Slice ${slice.index}: proof definition failed — skipping`)
+    log(`Slice ${slice.index}: proof definition failed — returning to Agent-owned proof design`)
     sliceResults.push({ sliceIndex: slice.index, behavior: slice.behavior, proofResult: 'blocked', outputSummary: 'Proof definition failed' })
+    continuation = {
+      status: 'proof-redefinition-ready', attentionRequired: false, continuationOwner: 'agent',
+      recommendedNext: `AUTO-CONTINUE /steadyspec:apply ${changeId}: define a concrete completion proof; do not ask the user to repair an Agent output failure.`,
+    }
+    continue
+  }
+
+  if (proofDef.completionEligible !== true) {
+    log(`Slice ${slice.index}: proof is not completion-eligible — ${proofDef.ineligibilityReason}`)
+    sliceResults.push({
+      sliceIndex: slice.index,
+      behavior: slice.behavior,
+      proofSignal: proofDef.proofSignal,
+      proofCommand: proofDef.proofCommand,
+      proofResult: 'blocked',
+      outputSummary: `Proof theater rejected: ${proofDef.ineligibilityReason}`,
+      coverageLimit: proofDef.coverageLimit,
+    })
+    continuation = {
+      status: 'proof-redefinition-ready', attentionRequired: false, continuationOwner: 'agent',
+      recommendedNext: `AUTO-CONTINUE proof design for ${changeId}; use a real-entry-point signal whose coverage can support the delegated outcome.`,
+    }
     continue
   }
 
   log(`Proof: ${proofDef.proofSignal} (limit: ${proofDef.coverageLimit})`)
+  let candidatePaths = normalizedCandidatePaths(proofDef.candidatePaths)
+  if (candidatePaths.length === 0 || !String(proofDef.candidateStrategy || '').trim()) {
+    sliceResults.push({
+      sliceIndex: slice.index, behavior: slice.behavior, proofSignal: proofDef.proofSignal,
+      proofCommand: proofDef.proofCommand, proofResult: 'blocked',
+      outputSummary: 'Candidate path or strategy declaration is incomplete.', coverageLimit: proofDef.coverageLimit,
+    })
+    continuation = {
+      status: 'candidate-definition-ready', attentionRequired: false, continuationOwner: 'agent',
+      recommendedNext: `AUTO-CONTINUE /steadyspec:apply ${changeId}: declare exact implementation files and one coherent strategy before editing.`,
+    }
+    continue
+  }
+  let resumedCommittedCandidate = groundingCheckpoint?.resumedCommittedCandidate === true
+    && groundingCheckpoint.activeSliceId === groundingSliceId
+  let candidateStatus = resumedCommittedCandidate
+    ? { ok: true, report: groundingCheckpoint.candidate, errors: [] }
+    : await runCandidateTransaction('status', activeIdentity.activeRoot, 'Slice', groundingSliceId)
+  if (candidateStatus.report?.status === 'committed') {
+    resumedCommittedCandidate = true
+    candidatePaths = normalizedCandidatePaths(candidateStatus.report.paths)
+  } else if (candidateStatus.report && !new Set(['absent', 'restored']).has(candidateStatus.report.status)) {
+    const recovered = await recoverCandidateTransaction(
+      activeIdentity.activeRoot, 'Slice', groundingSliceId,
+      'interrupted-candidate-invalidated-before-fresh-strategy', false, 'applying',
+    )
+    continuation = {
+      status: recovered.ok ? 'candidate-retry-ready' : recovered.attentionRequired ? 'needs-user' : 'agent-recovery-required',
+      attentionRequired: recovered.attentionRequired === true,
+      continuationOwner: recovered.attentionRequired === true ? 'human' : 'agent',
+      candidateRecovery: recovered,
+      recommendedNext: recovered.ok
+        ? `AUTO-CONTINUE /steadyspec:apply ${changeId} with a directionally distinct Candidate strategy.`
+        : 'Inspect only the unsafe byte boundary; do not turn an Agent-owned implementation failure into a product decision.',
+    }
+    continue
+  }
+  const groundingAlreadyReconciled = resumedCommittedCandidate && context.groundingRequired
+    && context.groundingStateStatus === 'reconciled'
 
-  if (context.groundingRequired && !(groundingCheckpoint?.resumedActiveSlice && i === 0)) {
-    const plan = await agent(
+  let slicePlan = null
+  if (context.groundingRequired && !resumedCommittedCandidate) {
+    slicePlan = await agent(
       `Prepare the exact machine slice plan for ${groundingSliceId} before any implementation or RED command.
 
        Active change: ${activeIdentity.activeRoot}
@@ -1607,6 +1510,8 @@ for (let i = 0; i < pendingSlices.length && !stopRequested; i++) {
        Behavior: ${slice.behavior}
        Proof signal: ${proofDef.proofCommand}
        Coverage limit: ${proofDef.coverageLimit}
+       Real entry point: ${proofDef.realEntryPoint}
+       Wrong shortcut rejected: ${proofDef.wrongShortcut}
 
        Read grounding.md and grounding-lock.json. Return a grounding-slice-plan
        schema v1 object with recordType="grounding-slice-plan", exact changeId
@@ -1617,11 +1522,19 @@ for (let i = 0; i < pendingSlices.length && !stopRequested; i++) {
        path is invalid; name bounded files. Do not edit any file.`,
       { label: `grounding-plan-${groundingSliceId}`, phase: 'Slice', schema: GROUNDING_SLICE_PLAN_SCHEMA },
     )
-    if (!plan) {
-      return { error: 'grounding-slice-plan-missing', status: 'blocked', changeId, sliceId: groundingSliceId }
+    if (!slicePlan) {
+      return { error: 'grounding-slice-plan-missing', status: 'blocked', attentionRequired: false, continuationOwner: 'agent', changeId, sliceId: groundingSliceId, recommendedNext: `AUTO-CONTINUE: regenerate the exact bounded Grounding plan for ${groundingSliceId}.` }
+    }
+    const groundedEditPaths = normalizedCandidatePaths(slicePlan.allowedPaths.filter(item => item.mode === 'edit').map(item => item.path))
+    if (JSON.stringify(groundedEditPaths) !== JSON.stringify(candidatePaths)) {
+      return {
+        error: 'candidate-grounding-path-mismatch', status: 'blocked', attentionRequired: false, continuationOwner: 'agent',
+        changeId, sliceId: groundingSliceId, candidatePaths, groundedEditPaths,
+        recommendedNext: 'AUTO-CONTINUE: make the proof definition and Grounding plan name the same exact edit files before starting a Candidate.',
+      }
     }
     const planPath = `${activeIdentity.activeRoot}/grounding-slice-plan.json`
-    const planText = `${JSON.stringify(plan, null, 2)}\n`
+    const planText = `${JSON.stringify(slicePlan, null, 2)}\n`
     await agent(
       `Write the following exact UTF-8 content to ${planPath}. Do not modify any other file and do not normalize or summarize the content.
 
@@ -1635,20 +1548,48 @@ ${planText}`,
       } },
     )
     if (planReadback?.text !== planText) {
-      return { error: 'grounding-slice-plan-readback-mismatch', status: 'blocked', changeId, sliceId: groundingSliceId }
+      return { error: 'grounding-slice-plan-readback-mismatch', status: 'blocked', attentionRequired: false, continuationOwner: 'agent', changeId, sliceId: groundingSliceId, recommendedNext: 'AUTO-CONTINUE: repair the machine write/readback; no user decision is required.' }
     }
     const startedGrounding = await runGroundingTransaction('slice-start', activeIdentity.activeRoot, 'Slice', groundingSliceId)
     if (!startedGrounding.ok) {
       return {
         error: 'grounding-slice-start-failed', status: 'blocked', changeId, sliceId: groundingSliceId,
+        attentionRequired: false, continuationOwner: 'agent',
         groundingErrors: startedGrounding.errors, groundingReport: startedGrounding.report,
         observationBoundary: startedGrounding.observationBoundary,
+        recommendedNext: 'AUTO-CONTINUE: repair the exact slice transaction and retry without transferring repository work to the user.',
       }
     }
   }
 
+  if (!resumedCommittedCandidate) {
+    const startedCandidate = await runCandidateTransaction('start', activeIdentity.activeRoot, 'Slice', groundingSliceId, candidatePaths)
+    if (!startedCandidate.ok) {
+      const recovered = await recoverCandidateTransaction(
+        activeIdentity.activeRoot, 'Slice', groundingSliceId,
+        'candidate-start-collision-invalidated-before-fresh-strategy',
+        context.groundingRequired, context.groundingRequired ? 'slice-active' : 'applying',
+      )
+      continuation = {
+        status: recovered.ok ? 'candidate-retry-ready' : recovered.attentionRequired ? 'needs-user' : 'agent-recovery-required',
+        attentionRequired: recovered.attentionRequired === true,
+        continuationOwner: recovered.attentionRequired === true ? 'human' : 'agent',
+        candidateRecovery: recovered,
+        recommendedNext: recovered.ok
+          ? `AUTO-CONTINUE /steadyspec:apply ${changeId}: start a fresh Candidate; do not patch the collided attempt.`
+          : 'Inspect the unsafe recovery boundary before overwrite.',
+      }
+      continue
+    }
+  } else {
+    log(`Slice ${slice.index}: resuming a committed Candidate for proof/evidence reconciliation; no implementation edits are allowed.`)
+  }
+
   // Step 2: RED — run proof BEFORE any code change to confirm it fails
-  const redCheck = await agent(
+  const redCheck = resumedCommittedCandidate ? {
+    proofRan: false, actualOutput: 'Committed Candidate resume skips RED and verifies the bound behavior directly.',
+    wasRed: true, redDetail: 'resume-committed-candidate', unexpectedPass: false,
+  } : await agent(
     `Run the proof signal BEFORE making any code changes. The proof MUST fail — this is the RED state.
 
      PROOF COMMAND: ${proofDef.proofCommand}
@@ -1672,22 +1613,80 @@ ${planText}`,
   )
 
   if (!redCheck) {
-    log(`Slice ${slice.index}: RED check failed to execute — skipping`)
+    log(`Slice ${slice.index}: RED check failed to execute — restoring Candidate`)
     sliceResults.push({ sliceIndex: slice.index, behavior: slice.behavior, proofResult: 'blocked', outputSummary: 'RED check failed' })
+    const recovered = await recoverCandidateTransaction(activeIdentity.activeRoot, 'Slice', groundingSliceId, 'red-proof-execution-failed', context.groundingRequired, context.groundingRequired ? 'slice-active' : 'applying')
+    continuation = {
+      status: recovered.ok ? 'proof-redefinition-ready' : recovered.attentionRequired ? 'needs-user' : 'agent-recovery-required',
+      attentionRequired: recovered.attentionRequired === true, continuationOwner: recovered.attentionRequired === true ? 'human' : 'agent',
+      candidateRecovery: recovered,
+      recommendedNext: recovered.ok ? `AUTO-CONTINUE /steadyspec:apply ${changeId}: repair the proof execution path and start a fresh Candidate.` : 'Inspect the unsafe recovery boundary.',
+    }
     continue
   }
 
   if (redCheck.unexpectedPass) {
-    log(`Slice ${slice.index}: unexpected GREEN — proof passed before implementation. Behavior may already exist or proof is mis-specified.`)
+    log(`Slice ${slice.index}: unexpected GREEN — stop before implementation; the slice is redundant or the proof is mis-specified.`)
+    sliceResults.push({
+      sliceIndex: slice.index,
+      behavior: slice.behavior,
+      proofSignal: proofDef.proofSignal,
+      proofCommand: proofDef.proofCommand,
+      proofResult: 'blocked',
+      outputSummary: 'Unexpected GREEN before implementation; re-scope the slice or correct the proof without accommodating a candidate.',
+      coverageLimit: proofDef.coverageLimit,
+    })
+    const recovered = await recoverCandidateTransaction(activeIdentity.activeRoot, 'Slice', groundingSliceId, 'unexpected-green-before-implementation', context.groundingRequired, context.groundingRequired ? 'slice-active' : 'applying')
+    continuation = {
+      status: recovered.ok ? 'proof-redefinition-ready' : recovered.attentionRequired ? 'needs-user' : 'agent-recovery-required',
+      attentionRequired: recovered.attentionRequired === true, continuationOwner: recovered.attentionRequired === true ? 'human' : 'agent',
+      candidateRecovery: recovered,
+      recommendedNext: recovered.ok ? `AUTO-CONTINUE ${changeId}: determine whether the slice is already satisfied or bind a proof that can establish RED; do not ask the user to debug the proof.` : 'Inspect the unsafe recovery boundary.',
+    }
+    continue
   } else if (!redCheck.wasRed) {
-    log(`Slice ${slice.index}: RED check inconclusive — proceeding with implementation`)
+    log(`Slice ${slice.index}: RED check inconclusive — stop before implementation.`)
+    sliceResults.push({
+      sliceIndex: slice.index,
+      behavior: slice.behavior,
+      proofSignal: proofDef.proofSignal,
+      proofCommand: proofDef.proofCommand,
+      proofResult: 'blocked',
+      outputSummary: 'RED baseline was inconclusive; implementation did not start.',
+      coverageLimit: proofDef.coverageLimit,
+    })
+    const recovered = await recoverCandidateTransaction(activeIdentity.activeRoot, 'Slice', groundingSliceId, 'red-baseline-inconclusive', context.groundingRequired, context.groundingRequired ? 'slice-active' : 'applying')
+    continuation = {
+      status: recovered.ok ? 'proof-redefinition-ready' : recovered.attentionRequired ? 'needs-user' : 'agent-recovery-required',
+      attentionRequired: recovered.attentionRequired === true, continuationOwner: recovered.attentionRequired === true ? 'human' : 'agent',
+      candidateRecovery: recovered,
+      recommendedNext: recovered.ok ? `AUTO-CONTINUE /steadyspec:apply ${changeId}: repair the inconclusive proof baseline and use a fresh Candidate.` : 'Inspect the unsafe recovery boundary.',
+    }
+    continue
   } else {
     log(`Slice ${slice.index}: RED confirmed — ${redCheck.redDetail}`)
   }
 
-  // Step 3: Implement — smallest code change → run proof → GREEN
-  const impl = await agent(
-    `IMPLEMENT the smallest code change to make this proof pass.
+  // Step 3: GREEN — one coherent candidate attempt, then at most one local repair.
+  let impl = resumedCommittedCandidate ? await agent(
+    `Resume the already committed Candidate without editing any file.
+
+     SLICE: ${slice.behavior}
+     EXACT PROOF COMMAND: ${proofDef.proofCommand}
+     DECLARED CANDIDATE PATHS: ${candidatePaths.join(', ')}
+
+     Inspect the current diff for one authoritative path and run the exact proof
+     once. Return pass only if the proof passes, target/proof/coverage are
+     unchanged, and no superseded or parallel path remains. Otherwise report
+     drift with candidateDisposition="invalidate". externalSideEffects=true
+     only when an external effect remains irreversible, cannot be safely
+     reverted by the Agent, or needs external authority; reversible external
+     mechanics stay Agent-owned after cleanup. recoveryOwner is user/shared
+     only for authority, target, hard-constraint, or irreversible risk
+     decisions; technical failure remains agent-owned. Do not edit.`,
+    { label: `slice-${slice.index}-resume-committed`, phase: 'Slice', schema: SLICE_RESULT_SCHEMA },
+  ) : await agent(
+    `IMPLEMENT the smallest coherent end state that makes this proof pass.
 
      CHANGE INTENT: ${context.intent}
      AUTHORIZED OUTCOME (MUST PRESERVE): ${context.delegationBoundary.authorizedOutcome}
@@ -1701,14 +1700,18 @@ ${planText}`,
      PROOF SIGNAL: ${proofDef.proofSignal}
      PROOF COMMAND: ${proofDef.proofCommand}
      COVERAGE LIMIT: ${proofDef.coverageLimit}
+     REAL ENTRY POINT: ${proofDef.realEntryPoint}
+     WRONG SHORTCUT THE PROOF MUST REJECT: ${proofDef.wrongShortcut}
      EXPECTED GREEN: ${proofDef.expectedGreen || 'Proof passes after implementation.'}
      RED CHECK OUTPUT: ${redCheck.actualOutput || 'not available'}
+     CANDIDATE STRATEGY: ${proofDef.candidateStrategy}
+     EXACT EDIT PATHS: ${candidatePaths.join(', ')}
      STOP CONDITIONS: ${(context.stopConditions || []).join('; ')}
      ${context.groundingRequired ? `GROUNDING TRANSACTION: ${groundingSliceId} is machine-bound. Read grounding-slice-plan.json and edit only its mode=edit paths. Before resuming after any interruption, run steadyspec grounding check --change ${activeIdentity.activeRoot} --phase apply --json and stop on non-zero.` : ''}
      ${context.designPath ? `DESIGN CONSTRAINTS: Read design.md at the change directory. Do NOT violate architecture decisions, key constraints, or trade-offs recorded there. A violation of design.md is a drift event.` : ''}
 
      RULES:
-     1. Write the MINIMAL code change — keep this slice review-sized.
+     1. Make one coherent implementation attempt — keep this slice review-sized.
      2. Do NOT refactor. The RED is already confirmed — get to GREEN first.
      3. Do NOT anticipate the next slice.
      4. You may improve assumptions or means only within Delegated Decisions.
@@ -1719,102 +1722,127 @@ ${planText}`,
      6. Link the proof to decision ledger ids when proposal.md contains a ledger.
      7. If the original slice shape needs to change, report reSliceNeeded=true with:
         proposal-gap, implementation-discovery, proof-split, or user-override.
-        If re-slicing changes scope, proof strategy, or user-visible outcome,
-        set reSliceRiskLevel="high" and reSliceOwner="user".
-     8. A complete-looking evidence packet is not permission to add a parallel
+        A re-slice that changes only technical decomposition, implementation
+        scope, or proof organization inside Authorized Outcome, Hard
+        Constraints, and ready Delegated Decisions is high-risk-visible but
+        reSliceOwner="agent". Use user/shared only for authorized scope/outcome,
+        an acceptance claim or policy outside delegation, risk authority, or an
+        irreversible effect. `high` alone does not require a user prompt.
+     8. Do not change the bound target, proof command, expected result, or
+        coverage claim to accommodate the implementation.
+     9. A complete-looking evidence packet is not permission to add a parallel
         owner/path or an unplanned compatibility delta. Report those as drift;
         do not rationalize them after implementation.
+     10. Do not add a fallback, adapter, compatibility layer, checkpoint, hash,
+         validator, test-only seam, or new persistent concept unless the bound
+         target already requires it. Needing one to save this attempt is drift.
+     11. Edit only the exact Candidate paths. Report externalSideEffects=true
+         only when an external effect remains irreversible, cannot be safely
+         reverted by the Agent, or needs external authority. Reversible
+         external mechanics stay Agent-owned after cleanup. recoveryOwner is
+         user/shared only when authority, target, hard constraints, or
+         irreversible risk truly requires that owner; ordinary implementation,
+         proof, and repository failures are Agent-owned.
 
-     After implementing, run the proof command. If GREEN: report pass.
-     If still RED: iterate within this slice (do not move to next slice).
-     If the proof command cannot reach GREEN without violating the boundary: report as drift.`,
+     After implementing, run the exact bound proof command once. If GREEN:
+     report pass. If still RED: stop changing code and report fail with
+     candidateDisposition="local-repair" only for a local defect that preserves
+     owner, data model, interface, compatibility premise, target, and proof and
+     adds no persistent or parallel path. Otherwise report drift and
+     candidateDisposition="invalidate". Do not patch a failed attempt inside
+     this call. For every invalidation, freshCandidateStrategy must name a
+     directionally distinct rebuild strategy, not another patch to this attempt.`,
     { label: `slice-${slice.index}-implement`, phase: 'Slice', schema: SLICE_RESULT_SCHEMA }
   )
 
   if (!impl) {
-    log(`Slice ${slice.index}: implementation agent failed`)
-    sliceResults.push({ sliceIndex: slice.index, behavior: slice.behavior, proofResult: 'blocked', outputSummary: 'Implementation agent failed' })
-    continue
+    log(`Slice ${slice.index}: implementation agent failed — candidate invalidated`)
+    impl = {
+      sliceIndex: slice.index,
+      behavior: slice.behavior,
+      proofSignal: proofDef.proofSignal,
+      proofCommand: proofDef.proofCommand,
+      proofResult: 'drift',
+      outputSummary: 'Candidate invalidated: implementation attempt could not be observed.',
+      coverageLimit: proofDef.coverageLimit,
+      driftDetected: true,
+      driftDetail: 'Implementation attempt could not be observed.',
+      candidateDisposition: 'invalidate',
+      externalSideEffects: false,
+      externalSideEffectDetail: 'none observed',
+      recoveryOwner: 'agent',
+      freshCandidateStrategy: 'Re-read the real entry point and rebuild from the restored baseline without reusing the unobserved attempt.',
+    }
   }
 
-  // Step 3: Handle result
-  if (impl.driftDetected) {
-    log(`DRIFT DETECTED in slice ${slice.index}: ${impl.driftDetail}`)
+  // Step 3: Handle one bounded local repair. Directional correction invalidates
+  // the candidate; apply never edits proposal or proof to save implementation.
+  if (!resumedCommittedCandidate && !impl.driftDetected && !impl.reSliceNeeded && impl.proofResult === 'fail' && impl.candidateDisposition === 'local-repair') {
+    log(`Slice ${slice.index}: one local repair allowed; a second failure invalidates the candidate.`)
+    impl = await agent(
+      `Make exactly one local repair to the current slice candidate, then run the exact bound proof once.
 
-    // Classify the drift patch validity
-    const driftClassification = await agent(
-      `Classify this drift event for patch validity.
+       BOUND TARGET: ${context.delegationBoundary.authorizedOutcome}
+       HARD CONSTRAINTS: ${(context.delegationBoundary.hardConstraints || []).join('; ') || 'None recorded'}
+       SLICE BEHAVIOR: ${slice.behavior}
+       EXACT PROOF COMMAND: ${proofDef.proofCommand}
+       FIRST ATTEMPT FAILURE: ${impl.outputSummary || 'No summary recorded.'}
 
-       DRIFT DETAIL: ${impl.driftDetail}
-       CURRENT INTENT: ${context.intent}
-       AUTHORIZED OUTCOME: ${context.delegationBoundary.authorizedOutcome}
-       HARD CONSTRAINTS: ${(context.delegationBoundary.hardConstraints || []).join(', ') || 'None recorded'}
-       PROPOSED MEANS: ${(context.delegationBoundary.proposedMeans || []).join(', ') || 'not recorded'}
-       DELEGATED DECISIONS: ${(context.delegationBoundary.delegatedDecisions || []).join(', ') || 'None recorded'}
-       CURRENT BOUNDARY IN SCOPE: ${(context.boundary?.inScope || []).join(', ')}
-       CURRENT BOUNDARY OUT OF SCOPE: ${(context.boundary?.outOfScope || []).join(', ')}
-
-       Classify what kind of patch would be needed:
-       - "expansion": adding a file/layer to boundary, adding a non-goal, adding a stop condition, adding evidence — these are VALID patches
-       - "forbidden-narrow": narrowing boundary to exclude a previously promised user-facing capability — FORBIDDEN
-       - "forbidden-remove": removing a promised behavior or deleting an evidence requirement — FORBIDDEN
-
-       First identify the delegation layer. A change to an assumption or means
-       is Agent-resolvable only when Delegated Decisions covers it. Any change
-       to Authorized Outcome or Hard Constraints is human-owned and MUST be
-       classified as requiring STOP rather than an in-place Agent patch.
-
-       If the needed change is forbidden-narrow or forbidden-remove, recommend STOP (option iv).`,
-      { label: `slice-${slice.index}-drift-classify`, phase: 'Slice', schema: DRIFT_PATCH_SCHEMA }
+       A local repair may correct a typo, branch condition, or equally local
+       defect only when owner, data model, public/internal interface,
+       compatibility premise, target, and proof remain unchanged and no new
+       fallback, adapter, helper layer, test seam, checkpoint, hash, validator,
+       document, or persistent state is introduced. Do not edit proposal or
+       redefine proof. If those conditions do not hold, make no further edits
+       and return driftDetected=true, candidateDisposition="invalidate".
+       This is the only repair attempt. If the proof still fails, stop and
+       return candidateDisposition="invalidate". Report external side effects,
+       recovery ownership, and a directionally distinct freshCandidateStrategy;
+       ordinary repository/proof failures remain Agent-owned.`,
+      { label: `slice-${slice.index}-local-repair`, phase: 'Slice', schema: SLICE_RESULT_SCHEMA },
     )
+    if (!impl) {
+      impl = {
+        sliceIndex: slice.index,
+        behavior: slice.behavior,
+        proofCommand: proofDef.proofCommand,
+        proofResult: 'blocked',
+        outputSummary: 'Local repair agent failed.',
+        candidateDisposition: 'invalidate',
+        driftDetected: true,
+        driftDetail: 'Local repair could not be observed.',
+        externalSideEffects: false,
+        externalSideEffectDetail: 'none observed',
+        recoveryOwner: 'agent',
+        freshCandidateStrategy: 'Restore, re-read the failing branch from its owner, and rebuild the slice without the failed local repair.',
+      }
+    }
+  }
 
-    const driftEvent = {
+  let candidateInvalid = impl.proofResult !== 'pass'
+    || impl.driftDetected === true
+    || impl.reSliceNeeded === true
+    || impl.candidateDisposition === 'invalidate'
+    || (impl.proofCommand && impl.proofCommand !== proofDef.proofCommand)
+
+  if (candidateInvalid) {
+    committedCandidateSlices.delete(groundingSliceId)
+    const reason = impl.driftDetail
+      || impl.reSliceImpact
+      || impl.outputSummary
+      || 'Candidate did not reach the bound proof without changing direction.'
+    driftEvents.push({
       slice: slice.index,
-      type: driftClassification?.patchType || 'unknown',
-      detail: impl.driftDetail,
+      type: 'candidate-invalidated',
+      detail: reason,
+      action: `restore-pre-slice-baseline-and-rebuild:${impl.freshCandidateStrategy || 'choose-a-directionally-distinct-strategy'}; do-not-patch-target-or-proof`,
       timestamp: new Date().toISOString().slice(0, 19).replace('T', ' '),
-    }
-
-    if (!driftClassification || driftClassification.valid !== true || driftClassification.patchType === 'forbidden-narrow' || driftClassification.patchType === 'forbidden-remove') {
-      driftEvent.action = 'STOP — drift too large to patch. Open new change via /steadyspec:propose.'
-      driftEvents.push(driftEvent)
-      stopRequested = true
-      log(`STOP: ${driftEvent.action}`)
-    } else {
-      // Expansion — valid patch
-      const requestPath = `.steadyspec/human-transaction-requests/intent-expansion/${changeId}.json`
-      const changeRoot = context.proposalPath.replace(/\/proposal\.md$/, '')
-      const argv = humanTransactionArgv('prepare', 'intent-expansion', changeRoot, requestPath, '')
-      const prepared = await invokeHumanTransaction(
-        { action: 'prepare', kind: 'intent-expansion', changeId, changeRoot, argv, requestPath },
-        `Read the exact bytes of ${context.proposalPath}. Write one JSON object to ${requestPath} with exactly schemaVersion, proposalPath, fieldId, fieldSectionStartByte, fieldSectionEndByte, insertionOffsetByte, and additionBase64. proposalPath must be exactly ${context.proposalPath}; fieldId must be exactly ${driftClassification.affectedField}; derive the exact whole-line field range and represent only an append insertion that would add the proposed expansion from ${JSON.stringify(driftClassification.beforeValue)} to ${JSON.stringify(driftClassification.afterValue)}. Do not delete, replace, or rewrite old bytes. Read the request back exactly before invoking the helper.`,
-        'Slice',
-      )
-      if (!prepared.ok) {
-        return {
-          error: 'intent-transaction-observation-unknown', status: 'recovery-required', changeId,
-          observationErrors: prepared.errors, transaction: prepared.result,
-          observationBoundary: prepared.observationBoundary,
-          recommendedNext: 'Inspect the request/pending state; do not record drift evidence or infer that user confirmation occurred.',
-        }
-      }
-      const pending = prepared.result
-      const needsUser = pending.status === 'needs-user'
-        && pending.action === 'record-human-decision' && pending.exitCode === 2
-        && pending.kind === 'intent-expansion' && pending.domainMutation === 'none'
-        && pending.decisionBindingValid === false
-      return needsUser ? {
-        changeId, status: 'needs-user', reason: 'intent-expansion-transaction-pending',
-        transaction: pending, requestPath, requestReadback: prepared.requestReadback,
-        observationBoundary: prepared.observationBoundary,
-        semanticBoundary: 'The helper proves exact byte preservation/insertion only; a real human must judge whether the preview is semantically expansion rather than narrowing.',
-        recommendedNext: 'Read the exact pending.json preview/hash, obtain and persist a real human decision, then resume this apply workflow with commit or cancel and the same decisionId. No drift evidence was written.',
-      } : {
-        error: 'intent-transaction-prepare-not-pending', status: pending.status, changeId,
-        transaction: pending, observationBoundary: prepared.observationBoundary,
-        recommendedNext: 'Stop and inspect the exact helper result; do not write drift evidence or automatically create another pending transaction.',
-      }
-    }
+    })
+    impl.proofResult = 'drift'
+    impl.outputSummary = `Candidate invalidated: ${reason}`
+    impl.driftDetected = true
+    impl.driftDetail = reason
+    log(`CANDIDATE INVALIDATED in slice ${slice.index}: ${reason}`)
   }
 
   if (impl.reSliceNeeded) {
@@ -1823,14 +1851,101 @@ ${planText}`,
       type: impl.reSliceType || 'implementation-discovery',
       impact: impl.reSliceImpact || 'No impact detail recorded.',
       riskLevel: impl.reSliceRiskLevel || 'medium',
-      owner: impl.reSliceOwner || 'shared',
+      owner: impl.reSliceOwner || 'agent',
       timestamp: new Date().toISOString().slice(0, 19).replace('T', ' '),
     }
     reSliceEvents.push(reSliceEvent)
     log(`RE-SLICE EVENT in slice ${slice.index}: ${reSliceEvent.type} (${reSliceEvent.riskLevel}/${reSliceEvent.owner})`)
-    if (reSliceEvent.riskLevel === 'high' || reSliceEvent.owner === 'user') {
-      stopRequested = true
-      log('STOP: re-slice changes scope/proof/user-visible outcome and requires user ownership.')
+    if (reSliceEvent.owner === 'user' || reSliceEvent.owner === 'shared') {
+      log('ATTENTION: re-slice crosses the recorded delegation or authority boundary.')
+    } else if (reSliceEvent.riskLevel === 'high') {
+      log('MUST-READ: high-risk technical re-slice remains Agent-owned inside ready delegation.')
+    }
+  }
+
+  // Step 4: CLEAN — completion is a coherent end state, not merely GREEN.
+  if (!candidateInvalid && !resumedCommittedCandidate) {
+    const cleanResult = await agent(
+      `CLEAN the current slice candidate, then run the exact bound proof again.
+
+       BOUND TARGET: ${context.delegationBoundary.authorizedOutcome}
+       HARD CONSTRAINTS: ${(context.delegationBoundary.hardConstraints || []).join('; ') || 'None recorded'}
+       SLICE BEHAVIOR: ${slice.behavior}
+       EXACT PROOF COMMAND: ${proofDef.proofCommand}
+       COVERAGE LIMIT: ${proofDef.coverageLimit}
+       REAL ENTRY POINT: ${proofDef.realEntryPoint}
+
+       Inspect the actual slice diff. Delete superseded code, duplicate helpers,
+       abandoned branches, adapters/fallbacks added only to preserve a rejected
+       attempt, speculative compatibility, and unplanned tests, checkpoints,
+       hashes, validators, documents, or persistent state. Leave exactly one
+       authoritative path. Do not create a new abstraction to perform cleanup.
+       Do not change proposal, target, proof command, expected result, or
+       coverage claim. Re-run the exact proof after cleanup.
+
+       clean=true only when target and proof are unchanged, one authoritative
+       path remains, no unplanned persistent concept remains, and the exact
+       proof passes. Empty removed[] is valid when inspection finds nothing to
+       delete. Any blocker invalidates the candidate; do not patch around it.`,
+      { label: `slice-${slice.index}-clean`, phase: 'Slice', schema: SLICE_CLEAN_SCHEMA },
+    )
+    const cleanPassed = cleanResult
+      && cleanResult.clean === true
+      && cleanResult.targetUnchanged === true
+      && cleanResult.proofUnchanged === true
+      && cleanResult.oneAuthoritativePath === true
+      && cleanResult.noUnplannedPersistentConcepts === true
+      && cleanResult.proofCommand === proofDef.proofCommand
+      && cleanResult.proofResult === 'pass'
+    if (!cleanPassed) {
+      const reason = cleanResult?.blockers?.join('; ')
+        || cleanResult?.outputSummary
+        || 'CLEAN result was missing or incomplete.'
+      driftEvents.push({
+        slice: slice.index,
+        type: 'candidate-invalidated',
+        detail: reason,
+        action: `restore-pre-slice-baseline-and-rebuild:${impl.freshCandidateStrategy || 'rebuild-without-the-clean-gate-blocker'}; clean-gate-failed`,
+        timestamp: new Date().toISOString().slice(0, 19).replace('T', ' '),
+      })
+      impl.proofResult = 'drift'
+      impl.outputSummary = `Candidate invalidated at CLEAN: ${reason}`
+      impl.driftDetected = true
+      impl.driftDetail = reason
+      candidateInvalid = true
+      log(`CANDIDATE INVALIDATED at CLEAN in slice ${slice.index}: ${reason}`)
+    } else {
+      const removed = cleanResult.removed.length > 0
+        ? ` Removed: ${cleanResult.removed.join(', ')}.`
+        : ' No superseded surface remained.'
+      impl.outputSummary = `${impl.outputSummary || 'Bound proof passed.'} CLEAN passed.${removed}`
+      impl.candidateDisposition = 'clean'
+      log(`Slice ${slice.index}: CLEAN passed; one authoritative path remains.`)
+    }
+  }
+
+  let candidateCommit = null
+  if (!candidateInvalid) {
+    candidateCommit = await runCandidateTransaction('commit', activeIdentity.activeRoot, 'Slice', groundingSliceId)
+    if (!candidateCommit.ok) {
+      const reason = candidateCommit.report?.errors?.join('; ') || candidateCommit.errors.join('; ') || 'Candidate boundary commit failed.'
+      candidateInvalid = true
+      impl.proofResult = 'drift'
+      impl.driftDetected = true
+      impl.driftDetail = reason
+      impl.outputSummary = `Candidate invalidated at transaction commit: ${reason}`
+      impl.candidateDisposition = 'invalidate'
+      impl.recoveryOwner = candidateCommit.report?.attentionRequired === true ? 'shared' : 'agent'
+      impl.freshCandidateStrategy = impl.freshCandidateStrategy || 'Restore the exact declared paths, correct the edit boundary, and rebuild without adopting out-of-bound bytes.'
+      driftEvents.push({
+        slice: slice.index,
+        type: 'candidate-invalidated',
+        detail: reason,
+        action: `restore-pre-slice-baseline-and-rebuild:${impl.freshCandidateStrategy}; candidate-boundary-failed`,
+        timestamp: new Date().toISOString().slice(0, 19).replace('T', ' '),
+      })
+    } else {
+      committedCandidateSlices.add(groundingSliceId)
     }
   }
 
@@ -1850,20 +1965,62 @@ ${planText}`,
     driftDetected: impl.driftDetected || false,
   })
 
-  if (context.groundingRequired) {
-    if (impl.proofResult !== 'pass' || impl.driftDetected || impl.reSliceNeeded) {
-      stopRequested = true
-      log(`Grounding transaction remains active for ${groundingSliceId}; non-passing or re-sliced work cannot advance to another consequential slice.`)
-    } else {
+  if (candidateInvalid) {
+    const invalidationReason = impl.driftDetail || impl.outputSummary || 'candidate-did-not-reach-clean'
+    const recovered = await recoverCandidateTransaction(
+      activeIdentity.activeRoot, 'Slice', groundingSliceId, invalidationReason,
+      context.groundingRequired, context.groundingRequired ? 'slice-active' : 'applying',
+    )
+    const reSliceNeedsHuman = impl.reSliceNeeded === true
+      && (impl.reSliceOwner === 'user' || impl.reSliceOwner === 'shared')
+    const authorityNeedsHuman = impl.externalSideEffects === true || impl.recoveryOwner === 'user' || impl.recoveryOwner === 'shared' || reSliceNeedsHuman
+    const attentionRequired = authorityNeedsHuman || recovered.attentionRequired === true
+    continuation = {
+      status: recovered.ok ? (attentionRequired ? 'needs-user' : 'candidate-retry-ready') : attentionRequired ? 'needs-user' : 'agent-recovery-required',
+      attentionRequired,
+      continuationOwner: attentionRequired ? 'human' : 'agent',
+      candidateRecovery: recovered,
+      freshCandidateStrategy: impl.freshCandidateStrategy || '',
+      externalSideEffectDetail: impl.externalSideEffectDetail || '',
+      recommendedNext: recovered.ok && !attentionRequired
+        ? `AUTO-CONTINUE /steadyspec:apply ${changeId}: rebuild ${groundingSliceId} from the restored baseline using this distinct strategy: ${impl.freshCandidateStrategy || 're-investigate the owner and real entry point before coding'}`
+        : recovered.ok
+          ? `Human decision is required only for the recorded authority, irreversible-effect, or unsafe-byte issue: ${impl.externalSideEffectDetail || impl.reSliceImpact || invalidationReason}`
+          : attentionRequired
+            ? 'Inspect the unsafe byte or authority boundary before any overwrite.'
+            : `AUTO-CONTINUE Candidate recovery for ${changeId}; do not ask the user to perform a mechanical repository repair.`,
+    }
+    log(`Candidate ${groundingSliceId} restored=${recovered.ok}; goal continuation owner=${continuation.continuationOwner}.`)
+    continue
+  }
+
+  if (context.groundingRequired && !groundingAlreadyReconciled) {
       const deltaCheck = await runGroundingTransaction('check', activeIdentity.activeRoot, 'Slice')
       if (!deltaCheck.ok) {
         const transition = await runGroundingTransaction('slice-reconcile', activeIdentity.activeRoot, 'Slice', groundingSliceId)
+        if (transition.report?.state?.status === 're-ground-required') {
+          const recovered = await recoverCandidateTransaction(
+            activeIdentity.activeRoot, 'Slice', groundingSliceId,
+            'grounding-detected-an-unplanned-or-tampered-candidate-delta', true, 're-ground-required',
+          )
+          committedCandidateSlices.delete(groundingSliceId)
+          continuation = {
+            status: recovered.ok ? 'candidate-retry-ready' : recovered.attentionRequired ? 'needs-user' : 'agent-recovery-required',
+            attentionRequired: recovered.attentionRequired === true,
+            continuationOwner: recovered.attentionRequired === true ? 'human' : 'agent',
+            candidateRecovery: recovered,
+            recommendedNext: recovered.ok
+              ? `AUTO-CONTINUE /steadyspec:apply ${changeId}: re-plan the unplanned structural delta and rebuild from the restored baseline.`
+              : 'Inspect the unsafe recovery boundary before overwrite.',
+          }
+          continue
+        }
         return {
-          error: 'grounding-post-implementation-check-failed', status: 're-ground-required', changeId, sliceId: groundingSliceId,
+          error: 'grounding-post-implementation-check-failed', status: 'agent-recovery-required', attentionRequired: false, continuationOwner: 'agent', changeId, sliceId: groundingSliceId,
           groundingErrors: deltaCheck.errors, groundingReport: deltaCheck.report,
           transitionReport: transition.report || null,
           observationBoundary: deltaCheck.observationBoundary,
-          recommendedNext: 'Stop. Re-ground the unplanned or tampered structure; a complete packet cannot authorize the next edit.',
+          recommendedNext: 'AUTO-CONTINUE: inspect and repair the Grounding transaction; do not patch the Candidate or ask the user to perform repository mechanics.',
         }
       }
       const classification = await agent(
@@ -1886,7 +2043,7 @@ ${planText}`,
         { label: `grounding-reconcile-classify-${groundingSliceId}`, phase: 'Slice', schema: GROUNDING_RECONCILIATION_ROWS_SCHEMA },
       )
       if (!classification || classification.rows.some(row => row.slice !== groundingSliceId)) {
-        return { error: 'grounding-reconciliation-classification-invalid', status: 'blocked', changeId, sliceId: groundingSliceId }
+        return { error: 'grounding-reconciliation-classification-invalid', status: 'agent-recovery-required', attentionRequired: false, continuationOwner: 'agent', changeId, sliceId: groundingSliceId, recommendedNext: 'AUTO-CONTINUE: regenerate the exact reconciliation rows for the committed Candidate without editing code.' }
       }
       const reconciliationRows = classification.rows.map(row => ({
         Slice: row.slice,
@@ -1909,24 +2066,38 @@ ${planText}`,
         } },
       )
       if (reconciliationReadback?.text !== currentEvidenceText) {
-        return { error: 'grounding-reconciliation-readback-mismatch', status: 'blocked', changeId, sliceId: groundingSliceId }
+        return { error: 'grounding-reconciliation-readback-mismatch', status: 'agent-recovery-required', attentionRequired: false, continuationOwner: 'agent', changeId, sliceId: groundingSliceId, recommendedNext: 'AUTO-CONTINUE: repair the reconciliation write/readback; the committed Candidate remains resumable.' }
       }
       const reconciledGrounding = await runGroundingTransaction('slice-reconcile', activeIdentity.activeRoot, 'Slice', groundingSliceId)
       if (!reconciledGrounding.ok) {
+        if (reconciledGrounding.report?.state?.status === 're-ground-required') {
+          const recovered = await recoverCandidateTransaction(
+            activeIdentity.activeRoot, 'Slice', groundingSliceId,
+            'grounding-reconciliation-rejected-the-candidate', true, 're-ground-required',
+          )
+          committedCandidateSlices.delete(groundingSliceId)
+          continuation = {
+            status: recovered.ok ? 'candidate-retry-ready' : recovered.attentionRequired ? 'needs-user' : 'agent-recovery-required',
+            attentionRequired: recovered.attentionRequired === true,
+            continuationOwner: recovered.attentionRequired === true ? 'human' : 'agent',
+            candidateRecovery: recovered,
+            recommendedNext: recovered.ok
+              ? `AUTO-CONTINUE /steadyspec:apply ${changeId}: rebuild from the restored baseline after correcting the rejected Grounding premise.`
+              : 'Inspect the unsafe recovery boundary before overwrite.',
+          }
+          continue
+        }
         return {
-          error: 'grounding-slice-reconcile-failed', status: reconciledGrounding.report?.state?.status || 'blocked', changeId, sliceId: groundingSliceId,
+          error: 'grounding-slice-reconcile-failed', status: 'agent-recovery-required', attentionRequired: false, continuationOwner: 'agent', changeId, sliceId: groundingSliceId,
           groundingErrors: reconciledGrounding.errors, groundingReport: reconciledGrounding.report,
           observationBoundary: reconciledGrounding.observationBoundary,
-          recommendedNext: reconciledGrounding.report?.state?.status === 're-ground-required'
-            ? 'Stop and prepare a legitimately amended grounding/proposal binding.'
-            : 'Correct incomplete reconciliation evidence inside the active slice, then retry exact slice-reconcile.',
+          recommendedNext: 'AUTO-CONTINUE: correct incomplete reconciliation evidence inside the committed Candidate transaction, then retry exact slice-reconcile.',
         }
       }
       priorEvidenceView = normalizeEvidenceDocument({
         path: context.evidencePath, status: 'present', content: currentEvidenceText,
         complete: true, truncated: false, readError: '',
       })
-    }
   }
 
   log(`Slice ${slice.index} result: ${impl.proofResult}${impl.driftDetected ? ' (drift)' : ''}`)
@@ -1938,7 +2109,7 @@ ${planText}`,
 // new implementation. Triggered by mode="verify" or auto-detected when all
 // slices are complete and there are no pending slices.
 const completedSlices = context.slices.filter(s => s.status === 'complete')
-const shouldVerify = !resumedIntentTransaction && (args.mode === 'verify' || (pendingSlices.length === 0 && completedSlices.length > 0))
+const shouldVerify = args.mode === 'verify' || (pendingSlices.length === 0 && completedSlices.length > 0)
 
 if (shouldVerify && completedSlices.length > 0) {
   phase('Verify')
@@ -1998,82 +2169,6 @@ if (shouldVerify && completedSlices.length > 0) {
   }
 }
 
-// ─── PHASE: Refactor (only after all slices pass) ───
-// Per TDD discipline #4: refactor only after all slices in this change have passed.
-const allSlicesPassed = pendingSlices.length > 0 && sliceResults.filter(s => s.proofResult !== 'pass').length === 0 && !stopRequested
-
-if (allSlicesPassed) {
-  phase('Refactor')
-
-  log('All slices passed — running refactor pass (TDD discipline #4)')
-  log('Rules: consolidate duplicated code, clean up naming, do NOT change behavior.')
-
-  // Collect all changed files from this change
-  const refactorResult = await agent(
-    `Run a refactor pass across ALL code changed in this invocation.
-
-     CHANGE INTENT: ${context.intent}
-     SLICES COMPLETED: ${sliceResults.map(s => `${s.behavior} (${s.proofResult})`).join(', ')}
-
-     TDD DISCIPLINE #4: Refactor only after all slices have passed.
-     - Consolidate any duplicated code introduced across slices.
-     - Clean up naming, extract shared helpers, remove dead code.
-     - Do NOT change behavior — all proof signals must still pass after refactoring.
-     - Do NOT touch out-of-scope areas.
-     - Do NOT introduce new dependencies or architectural changes.
-
-     After refactoring, re-run ALL proof commands from the completed slices.
-     If any proof fails after refactoring: revert the offending refactor and report which proof broke.`,
-    { label: 'refactor', phase: 'Refactor', schema: {
-      type: 'object',
-      properties: {
-        refactored: { type: 'boolean' },
-        changes: { type: 'array', items: { type: 'string' } },
-        proofsRerun: { type: 'number' },
-        proofsStillPassing: { type: 'number' },
-        reverted: { type: 'boolean' },
-        revertedReason: { type: 'string' },
-      },
-      required: ['refactored', 'proofsRerun', 'proofsStillPassing'],
-    }}
-  )
-
-  if (refactorResult) {
-    const completedSliceCount = sliceResults.length
-    const refactorProofsValid = refactorResult.proofsRerun >= completedSliceCount
-      && refactorResult.proofsStillPassing === refactorResult.proofsRerun
-
-    if (!refactorProofsValid) {
-      log('Refactor proof signals failed - reverting refactor phase.')
-      const revertResult = await agent(
-        `Revert only the refactor-phase changes from this invocation.
-
-         Reason: structural proof validation failed.
-         Required proofs rerun: at least ${completedSliceCount}
-         Actual proofs rerun: ${refactorResult.proofsRerun}
-         Proofs still passing: ${refactorResult.proofsStillPassing}
-
-         Do not revert slice implementation changes. Only undo behavior-neutral
-         refactor edits made during the Refactor phase.`,
-        { label: 'refactor-auto-revert', phase: 'Refactor', schema: {
-          type: 'object',
-          properties: {
-            reverted: { type: 'boolean' },
-            revertedReason: { type: 'string' },
-          },
-          required: ['reverted', 'revertedReason'],
-        }}
-      )
-      refactorResult.reverted = true
-      refactorResult.revertedReason = revertResult?.revertedReason || 'proof-rerun-validation-failed'
-    }
-    if (refactorResult.reverted) {
-      log(`Refactor partially reverted: ${refactorResult.revertedReason}`)
-    }
-    log(`Refactor complete: ${refactorResult.proofsStillPassing}/${refactorResult.proofsRerun} proofs still passing`)
-  }
-}
-
 // ─── PHASE: Evidence ───
 phase('Evidence')
 
@@ -2113,19 +2208,16 @@ const evidenceMerge = mergeEvidenceDocument(
 if (!evidenceMerge.ok) {
   return {
     error: 'evidence-merge-conflict',
-    status: 'needs-user',
+    status: 'agent-recovery-required', attentionRequired: false, continuationOwner: 'agent',
     changeId,
-    intentTransaction: resumedIntentTransaction?.transaction || null,
-    domainState: resumedIntentTransaction ? 'proposal-insertion-committed-evidence-not-complete' : 'evidence-not-complete',
+    domainState: 'evidence-not-complete',
     evidencePath: context.evidenceSource?.path || context.evidencePath || null,
     conflicts: evidenceMerge.conflicts,
-    recommendedNext: 'Resolve the evidence identity conflict without overwriting prior proof, then resume apply.',
+    recommendedNext: 'AUTO-CONTINUE: preserve both evidence sources, resolve the identity mechanically, and resume without asking the user to merge Agent records.',
   }
 }
 const mergedEvidencePolicy = evidenceVerificationPolicy(evidenceMerge.view)
-const evidenceOverallStatus = stopRequested
-  ? 'stopped-drift'
-  : evidenceOverallStatusForSlices(evidenceMerge.view.slices)
+const evidenceOverallStatus = evidenceOverallStatusForSlices(evidenceMerge.view.slices)
 const hasNewEvidence = evidenceEntries.length > 0 || driftEvents.length > 0 || reSliceEvents.length > 0
 const evidenceMd = hasNewEvidence ? {
   evidenceMd: evidenceMerge.text,
@@ -2162,21 +2254,22 @@ if (evidenceMd?.changed) {
   if (!evidenceMd.evidenceFormatValidated || !evidenceTableLooksValid(evidenceMd.evidenceMd)) {
     return {
       error: 'evidence-render-invalid',
-      status: 'needs-user',
+      status: 'agent-recovery-required', attentionRequired: false, continuationOwner: 'agent',
       changeId,
-      intentTransaction: resumedIntentTransaction?.transaction || null,
-      domainState: resumedIntentTransaction ? 'proposal-insertion-committed-evidence-not-complete' : 'evidence-not-complete',
-      recommendedNext: 'Inspect the canonical evidence renderer; no evidence write was performed.',
+      domainState: 'evidence-not-complete',
+      recommendedNext: 'AUTO-CONTINUE: repair the canonical evidence renderer; no evidence write was performed.',
     }
   } else if (!evidencePathCheck?.valid || evidencePathCheck.crossChangeConflict || !evidencePathCheck.parentCreatable) {
+    const attentionRequired = evidencePathCheck?.crossChangeConflict === true
     return {
       error: 'evidence-path-invalid',
-      status: 'needs-user',
+      status: attentionRequired ? 'needs-user' : 'agent-recovery-required', attentionRequired, continuationOwner: attentionRequired ? 'human' : 'agent',
       changeId,
-      intentTransaction: resumedIntentTransaction?.transaction || null,
-      domainState: resumedIntentTransaction ? 'proposal-insertion-committed-evidence-not-complete' : 'evidence-not-complete',
+      domainState: 'evidence-not-complete',
       reason: evidencePathCheck?.reason || 'unknown',
-      recommendedNext: 'Resolve the evidence path conflict; no evidence write was performed.',
+      recommendedNext: attentionRequired
+        ? 'Resolve which active change owns the conflicting evidence target; no overwrite occurred.'
+        : 'AUTO-CONTINUE: repair the contained evidence path mechanics; no evidence write was performed.',
     }
   } else {
   await agent(
@@ -2198,23 +2291,22 @@ ${evidenceMd.evidenceMd}`,
   if (!evidenceReadbackMatches(evidenceMd.evidenceMd, diskEvidence?.evidenceMd)) {
     return {
       error: 'evidence-readback-mismatch',
-      status: 'needs-user',
+      status: 'agent-recovery-required', attentionRequired: false, continuationOwner: 'agent',
       changeId,
-      intentTransaction: resumedIntentTransaction?.transaction || null,
-      domainState: resumedIntentTransaction ? 'proposal-insertion-committed-evidence-not-complete' : 'evidence-not-complete',
+      domainState: 'evidence-not-complete',
       evidencePath,
-      recommendedNext: 'The evidence write did not round-trip exactly; inspect the file before any further apply run.',
+      recommendedNext: 'AUTO-CONTINUE: inspect and repair the evidence write/readback without changing the accepted Candidate.',
     }
   }
   if (context.groundingRequired) {
     groundingEvidenceCheck = await runGroundingTransaction('check', activeIdentity.activeRoot, 'Evidence')
     if (!groundingEvidenceCheck.ok) {
       return {
-        error: 'grounding-final-evidence-check-failed', status: 'blocked', changeId,
+        error: 'grounding-final-evidence-check-failed', status: 'agent-recovery-required', attentionRequired: false, continuationOwner: 'agent', changeId,
         groundingErrors: groundingEvidenceCheck.errors,
         groundingReport: groundingEvidenceCheck.report,
         observationBoundary: groundingEvidenceCheck.observationBoundary,
-        recommendedNext: 'Restore the machine-matching Grounding Reconciliation evidence before docs check or another slice.',
+        recommendedNext: 'AUTO-CONTINUE: restore machine-matching Grounding Reconciliation evidence before docs check or another slice.',
       }
     }
   }
@@ -2246,6 +2338,21 @@ ${evidenceMd.evidenceMd}`,
 }
 if (evidenceMd && !evidenceMd.changed) log('evidence.md already matches the canonical merged record; no write performed')
 
+const candidateFinalizations = []
+if (!continuation) {
+  for (const candidateSliceId of committedCandidateSlices) {
+    const finalized = await runCandidateTransaction('finalize', activeIdentity.activeRoot, 'Evidence', candidateSliceId)
+    candidateFinalizations.push({ sliceId: candidateSliceId, ok: finalized.ok, report: finalized.report })
+    if (!finalized.ok) {
+      return {
+        error: 'candidate-finalize-failed', status: 'agent-recovery-required', attentionRequired: false, continuationOwner: 'agent',
+        changeId, sliceId: candidateSliceId, candidateErrors: finalized.errors, candidateReport: finalized.report,
+        recommendedNext: 'AUTO-CONTINUE: finalize the already accepted Candidate runtime snapshot; do not repeat implementation or ask the user.',
+      }
+    }
+  }
+}
+
 // ─── PHASE: Report ───
 phase('Report')
 
@@ -2254,19 +2361,16 @@ const applyRouting = applyEvidenceRouting(
   sliceResults,
   pendingSlices.length,
   sliceResults.length,
-  stopRequested,
   docsCheck?.status,
   mergedEvidencePolicy,
 )
 const remainingCount = applyRouting.remainingCount
-const recommendedNext = applyRouting.route === 'archive'
+const recommendedNext = continuation?.recommendedNext || (applyRouting.route === 'archive'
   ? `/steadyspec:archive ${changeId}`
-  : applyRouting.reason === 'stop-requested'
-    ? `STOP — open new change via /steadyspec:propose <new-intent>`
-    : applyRouting.reason === 'non-passing-proof' || applyRouting.reason === 'invalid-proof-result'
-      ? `STOP — resolve failed or drifted proof results for ${changeId}, then re-run /steadyspec:apply or /steadyspec:verify.`
-      : applyRouting.reason === 'merged-evidence-not-archive-ready' && applyRouting.route === 'stop'
-        ? `STOP — the complete merged evidence is blocked. Resolve its proof or migration errors before continuing.`
+  : applyRouting.reason === 'non-passing-proof' || applyRouting.reason === 'invalid-proof-result'
+    ? `AUTO-CONTINUE — resolve failed or drifted proof results for ${changeId}, then re-run /steadyspec:apply or /steadyspec:verify.`
+    : applyRouting.reason === 'merged-evidence-not-archive-ready' && applyRouting.route === 'stop'
+      ? `AUTO-CONTINUE — resolve the blocked proof or evidence migration before continuing ${changeId}.`
       : applyRouting.reason === 'docs-check-failed'
         ? `Fix docs check errors for ${changeId}, then re-run /steadyspec:apply or /steadyspec:verify.`
         : applyRouting.reason === 'fallback-is-not-proof'
@@ -2275,12 +2379,15 @@ const recommendedNext = applyRouting.route === 'archive'
             ? `Stay in apply: the complete merged evidence still has gaps and cannot support archive readiness.`
           : remainingCount > 0
             ? `Stay in apply for remaining ${remainingCount} slice(s)`
-            : `/steadyspec:verify ${changeId}`
+            : `/steadyspec:verify ${changeId}`)
 
 return {
+  status: continuation?.status || (applyRouting.route === 'archive' ? 'archive-ready' : 'apply-active'),
+  attentionRequired: continuation?.attentionRequired === true,
+  continuationOwner: continuation?.continuationOwner || 'agent',
+  candidateRecovery: continuation?.candidateRecovery || null,
+  candidateFinalizations,
   changeId,
-  intentTransaction: resumedIntentTransaction?.transaction || null,
-  transactionObservationBoundary: resumedIntentTransaction?.observationBoundary || null,
   substrateLocation: context.proposalPath?.replace(/\/proposal\.md$/, '') || changeId,
   slicesCompletedThisInvocation: completedThisRun,
   slices: sliceResults.map(s => ({

@@ -12,13 +12,10 @@
     "limits": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["maxCycles", "wallClockMs", "maxAutoFiles", "recurrenceLimit", "noProgressCycles"],
+      "required": ["wallClockMs", "maxAutoFiles"],
       "properties": {
-        "maxCycles": { "type": "integer", "minimum": 1, "maximum": 20 },
         "wallClockMs": { "type": "integer", "minimum": 60000 },
-        "maxAutoFiles": { "type": "integer", "minimum": 1 },
-        "recurrenceLimit": { "type": "integer", "minimum": 1 },
-        "noProgressCycles": { "type": "integer", "minimum": 1 }
+        "maxAutoFiles": { "type": "integer", "minimum": 1 }
       }
     },
     "proofPolicies": { "type": "object" },

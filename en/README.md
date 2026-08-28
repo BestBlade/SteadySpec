@@ -7,13 +7,13 @@ preserve authorized purpose, challenge questionable means without usurpation,
 avoid premature low-ceiling convergence, and keep claims inside evidence. It
 does not create, transfer, or discharge responsibility.
 
-SteadySpec `0.8.0-dev.1` is a source-distributed real-work candidate. It is not
-a stable release and its replay/pilot evidence remains open. The current normative,
+SteadySpec `0.9.0` is a source-distributed pre-1.0 release. It is not published
+to npm and its replay/pilot evidence remains open. The current normative,
 compatibility-protected software reference lifecycle is
 `explore -> propose -> apply -> verify -> archive`. It is a means of realizing
 the product purpose, not the purpose itself. The experimental
 assurance protocol is optional claim-integrity support, not a successor to the
-five flows. Their relationship is bound by the v2
+five flows. Their relationship is bound by the current
 [Product Purpose and Continuity Contract](../PRODUCT.md). It is not
 published to the npm registry. Use only the official Git repository pinned to a
 trusted tag or commit; do not use a registry install or `npx steadyspec`.
@@ -23,6 +23,12 @@ Hard Constraints from Challengeable Assumptions, Proposed Means, and Delegated
 Decisions. The Agent is expected to challenge assumptions and means, but a
 missing, unresolved, or `needs-human` delegation boundary blocks apply instead
 of letting technical confidence silently rewrite purpose.
+
+v0.9 makes a plain apply delegation sticky-auto. Each slice binds exact declared
+file bytes before RED and closes as RED -> GREEN -> CLEAN. Directional failure
+invalidates and safely restores the Candidate, then continues the delegated goal
+with a distinct strategy; only authority, irreversible effects, or unsafe bytes
+set `attentionRequired=true` and transfer control to the user.
 
 The normative protocol candidate is
 [`../protocol/ASSURANCE_PROTOCOL.md`](../protocol/ASSURANCE_PROTOCOL.md). Its
@@ -81,7 +87,7 @@ The init command auto-detects `.claude/` or `.codex/`; pass `--runtime claude`
 or `--runtime codex` to override. `assurance` is an independent experimental
 protocol process with a narrower conformance boundary. The lifecycle support
 CLI provides docs `check`,
-`cross-review`, `closure`, and `hooks`; these are support commands, not new
+`candidate`, `cross-review`, `closure`, and `hooks`; these are support commands, not new
 governed verbs. There is no top-level `update`, project-level `uninstall`, or
 general `status` command.
 

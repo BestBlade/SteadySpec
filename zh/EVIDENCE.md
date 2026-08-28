@@ -85,6 +85,58 @@ CRLF/路径 portability，拆出可观察验证 suite，增加 Windows/Linux CI�
 这里记录的是发布前候选快照。当前 tag、GitHub Release 和远端 CI 状态属于
 外部证据，必须按精确远端 SHA 查询；这份历史快照本身不构成发布声明。
 
+## v0.9.0（抗膨胀源码发布证据）
+
+v0.9 直接在 SteadySpec 仓库的真实变更上实现，不是 fixture 回放。收缩先删除
+apply 的 intent expansion、遗留的私有 proposal-patching transaction、change
+末尾全局 refactor 和 Closure 的续补丁循环。随后“充分性”检查发现缺失的反向
+动作：只让坏字节失效却不恢复，虽然保持干净，却会把机械工作退给人。因此 v0.9
+增加一个由 light Apply、Grounding 与 Closure 复用的本地 Candidate 恢复机制。
+
+这项增加不是零成本。它新增 `candidate.js`、`candidate-recovery.js`、被忽略的
+runtime snapshot、fingerprint 和状态；没有新增正式 change artifact 或持久测试
+harness。它只填一个精确能力缺口：保留原有脏字节、丢弃失败 Candidate，并且不
+为三条路径分别造 rollback 轮子，就能让已委托 goal 继续归 Agent。
+
+2026-08-28 的直接候选观察：
+
+- 除本段历史说明外，活动表面已找不到 intent expansion、proposal patch 或
+  change 末尾的全局 refactor 路径；
+- 活动表面也找不到 max-cycle/recurrence/no-progress 修复设置、未声明 delta 的
+  approve/reject 入口或 Evaluator cycle-attribution 修补路径；
+- 隔离 Candidate CLI 运行逐字节保留原有脏文件、删除 Candidate 新建文件、在
+  不覆盖的前提下拒绝边界外漂移、检测 committed Candidate 漂移，并完成
+  restore/retry 与 commit/finalize 两条路径；
+- 隔离 Grounding CLI 运行把失败活动切片转为 `re-ground-required`，精确恢复
+  脏 continuation baseline，执行 `slice-restore`，并在原 binding 下回到
+  `applying`；
+- 隔离 Closure CLI 运行保存 Builder 前的脏字节，在 Builder 后 proof 失败时
+  进入 `candidate-invalidated`，恢复精确字节、验证完整 Candidate manifest，并
+  以 `attentionRequired=false` 原子归档/reset 旧 lineage；
+- 同组 Closure 转换仍观察到第二次 proof 失败和 Evaluator `fix-required` 让
+  Candidate 失效而非重开 Builder，并拒绝对失效字节执行 `reopen`；
+- 另一条真实 CLI 转换观察到：中断 Evaluator 的 `reopen` 只在 cycle 1 回到
+  `evaluator-required`，已用 Builder 记录、proof 结果与 evidence identity 均被
+  保留；随后尝试 `--builder-before` 捷径以 exit 2 失败；
+- 源级注意力路由门确认：单独的 `high` 风险不再把 Candidate 设为
+  `attentionRequired`，Verify 会把机械性的 Grounding/风险分类错误记录为 Agent
+  负责的 gap，而不是伪造 `pendingUserDecisions`；这只是合同/源码观察，不是宿主
+  端到端证据；
+- 对全部发布 Claude workflow 的零引用审计确认：删除遗留复制块后，没有只在
+  声明处出现一次的具名函数或顶层常量；这不等于一般可达性证明；
+- 17 个发布 JavaScript 文件全部通过 `node --check`；`npm test` 也通过，但它
+  仍然只是 CLI help smoke，不能冒充 feature coverage；
+- 已删除的内部 kind 会以 `KIND: --kind must be archive-finalize` 失败关闭；
+- 实际 `npm pack`、全新临时安装、安装副本 init 和 Candidate lifecycle 均通过；
+  版本为 `0.9.0`，包内 118 个文件；init 写入
+  `.steadyspec/runtime/` ignore，安装副本恢复了任意二进制字节、删除 Candidate
+  新建文件并完成 commit/finalize。
+
+这些观察证明已声明边界内的本地文件恢复与状态转换确实实现。隔离仓库运行了
+真实进程与文件系统状态，但没有端到端执行 Claude/Codex 宿主 workflow；它没有
+证明所有宿主都会自动续跑，没有回滚外部副作用，也没有证明代码膨胀、测试表演、
+人工介入时间或总任务成本已经因果下降。
+
 ## v0.8.0-dev.1（仅源码的真实工作候选）
 
 dev0.8 在完整治理的既有系统路径中加入紧凑的 Grounding Contract v3，并保持

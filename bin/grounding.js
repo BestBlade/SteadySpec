@@ -1241,21 +1241,23 @@ function prepareGroundingState(changeDir, options = {}) {
       error(checked.results, "GROUNDING_STATE_FINGERPRINT_INVALID", "grounding-state.json", "Cannot replace a prior checkpoint whose identity or fingerprint is invalid.");
       return { ...checked, ok: false, state: null, wrote: false };
     }
-    if (previous.schemaVersion === 2 && canonicalJson(previous.binding) === canonicalJson(binding)) {
-      if (previous.status === "re-ground-required") {
-        error(checked.results, "GROUNDING_RECOVERY_BINDING_UNCHANGED", "grounding-state.json", "Recovery requires a newly prepared grounding/proposal binding, not the blocked binding.");
-        return { ...checked, ok: false, state: previous, wrote: false };
-      }
-      if (previous.status === "slice-active") {
-        error(checked.results, "GROUNDING_SLICE_ALREADY_ACTIVE", "grounding-state.json", `Resume or reconcile active slice ${previous.activeSlice?.sliceId || "<unknown>"}; prepare cannot erase it.`);
-        return { ...checked, ok: false, state: previous, wrote: false };
-      }
+    if (previous.schemaVersion === 2 && previous.status === "slice-active") {
+      error(checked.results, "GROUNDING_SLICE_ALREADY_ACTIVE", "grounding-state.json", `Active slice ${previous.activeSlice?.sliceId || "<unknown>"} must be invalidated or reconciled; prepare cannot erase it.`);
+      return { ...checked, ok: false, state: previous, wrote: false };
+    }
+    const sameBinding = previous.schemaVersion === 2 && canonicalJson(previous.binding) === canonicalJson(binding);
+    if (previous.schemaVersion === 2) {
       const deltas = workspaceDelta(previous.continuationBaseline, workspace);
       if (deltas.length > 0) {
-        error(checked.results, "GROUNDING_PREPARE_WOULD_LAUNDER_DELTA", "grounding-state.json", "An unchanged binding cannot replace the checkpoint while workspace deltas are pending.");
-        return { ...checked, ok: false, state: previous, wrote: false };
+        const code = previous.status === "re-ground-required"
+          ? "GROUNDING_RECOVERY_REQUIRES_BASELINE"
+          : "GROUNDING_PREPARE_WOULD_LAUNDER_DELTA";
+        error(checked.results, code, "grounding-state.json", "Restore the continuation baseline before preparing another candidate; a new or unchanged binding cannot adopt pending implementation bytes.");
+        return { ...checked, ok: false, state: previous, wrote: false, deltas };
       }
-      return { ...checked, ok: true, state: previous, wrote: false, resumed: true };
+      if (sameBinding && previous.status !== "re-ground-required") {
+        return { ...checked, ok: true, state: previous, wrote: false, resumed: true };
+      }
     }
     history.push(...(previous.history || []), {
       schemaVersion: previous.schemaVersion,
@@ -1263,13 +1265,14 @@ function prepareGroundingState(changeDir, options = {}) {
       checkpointFingerprint: previous.checkpointFingerprint,
       groundingFingerprint: previous.binding?.groundingFingerprint || null,
       reconciliationCount: previous.reconciliations?.length || 0,
+      blockedReasons: previous.blockedReasons || [],
       replacedAt: new Date().toISOString(),
-      reason: previous.schemaVersion === 1 ? "legacy-checkpoint-migration" : "new-grounding-binding",
+      reason: previous.schemaVersion === 1
+        ? "legacy-checkpoint-migration"
+        : previous.status === "re-ground-required"
+          ? (sameBinding ? "candidate-baseline-restored" : "candidate-baseline-restored-with-new-binding")
+          : "new-grounding-binding",
     });
-    if (previous.schemaVersion === 2 && previous.status === "slice-active") {
-      error(checked.results, "GROUNDING_SLICE_ALREADY_ACTIVE", "grounding-state.json", "A new binding cannot replace an unreconciled active slice.");
-      return { ...checked, ok: false, state: previous, wrote: false };
-    }
   }
   const now = new Date().toISOString();
   const state = {
@@ -1334,6 +1337,72 @@ function markReGroundRequired(changeDir, state, reasons) {
   state.activeSlice = null;
   state.blockedReasons = [...new Set(reasons)].sort();
   writeState(changeDir, state);
+}
+
+function invalidateGroundingSlice(changeDir, sliceId, reason, options = {}) {
+  const projectRoot = fs.realpathSync(path.resolve(options.projectRoot || process.cwd()));
+  const checked = checkGroundingArtifacts(changeDir, { projectRoot, phase: "apply", requireReady: true });
+  const state = checked.state;
+  const normalizedReason = String(reason || "").trim();
+  if (!normalizedReason) {
+    error(checked.results, "GROUNDING_INVALIDATION_REASON_MISSING", "grounding-state.json", "slice-invalidate requires a non-empty reason.");
+    return { ...checked, ok: false, action: "slice-invalidate", wrote: false };
+  }
+  const reasonPrefix = `candidate-invalidated:${sliceId}:`;
+  if (state?.schemaVersion === 2 && state.status === "re-ground-required"
+      && (state.blockedReasons || []).some((item) => item.startsWith(reasonPrefix))) {
+    return { ...checked, ok: true, action: "slice-invalidate", state, wrote: false, alreadyInvalidated: true };
+  }
+  if (!state || state.schemaVersion !== 2 || state.status !== "slice-active" || state.activeSlice?.sliceId !== sliceId
+      || state.checkpointFingerprint !== fingerprint(stateFingerprintPayload(state))) {
+    error(checked.results, "GROUNDING_INVALIDATE_STATE_INVALID", "grounding-state.json", `No valid active ${sliceId} candidate is available to invalidate.`);
+    return { ...checked, ok: false, action: "slice-invalidate", wrote: false };
+  }
+  const current = workspaceObservation(projectRoot, checked.changeDir);
+  const deltas = workspaceDelta(state.activeSlice.startWorkspace, current);
+  markReGroundRequired(checked.changeDir, state, [`${reasonPrefix}${normalizedReason.slice(0, 500)}`]);
+  return { ...checked, ok: true, action: "slice-invalidate", state, deltas, wrote: true };
+}
+
+function restoreGroundingSlice(changeDir, sliceId, options = {}) {
+  const projectRoot = fs.realpathSync(path.resolve(options.projectRoot || process.cwd()));
+  const checked = checkGroundingArtifacts(changeDir, { projectRoot, phase: "apply", requireReady: true });
+  const state = checked.state;
+  const current = workspaceObservation(projectRoot, checked.changeDir);
+  const lastHistory = state?.history?.at(-1);
+  if (state?.schemaVersion === 2 && state.status === "applying"
+      && lastHistory?.reason === "candidate-baseline-restored-by-agent" && lastHistory?.sliceId === sliceId
+      && workspaceDelta(state.continuationBaseline, current).length === 0) {
+    return { ...checked, ok: true, action: "slice-restore", state, wrote: false, alreadyRestored: true, attentionRequired: false, recoveryOwner: "agent" };
+  }
+  const reasonPrefix = `candidate-invalidated:${sliceId}:`;
+  const unrelatedErrors = (checked.results || []).filter((item) => item.severity === "error" && item.code !== "GROUNDING_RE_GROUND_REQUIRED");
+  if (!state || state.schemaVersion !== 2 || state.status !== "re-ground-required"
+      || state.checkpointFingerprint !== fingerprint(stateFingerprintPayload(state))
+      || !(state.blockedReasons || []).some((item) => item.startsWith(reasonPrefix))
+      || unrelatedErrors.length > 0) {
+    error(checked.results, "GROUNDING_RESTORE_STATE_INVALID", "grounding-state.json", `No safely recoverable invalidated ${sliceId} candidate is available.`);
+    return { ...checked, ok: false, action: "slice-restore", wrote: false, attentionRequired: true, recoveryOwner: "human-or-forensics" };
+  }
+  const deltas = workspaceDelta(state.continuationBaseline, current);
+  if (deltas.length > 0) {
+    error(checked.results, "GROUNDING_RESTORE_BASELINE_MISMATCH", "grounding-state.json", "Candidate bytes must be restored exactly before the Grounding transaction can continue.");
+    return { ...checked, ok: false, action: "slice-restore", state, deltas, wrote: false, attentionRequired: true, recoveryOwner: "human-or-forensics" };
+  }
+  state.history.push({
+    schemaVersion: state.schemaVersion,
+    status: state.status,
+    sliceId,
+    checkpointFingerprint: state.checkpointFingerprint,
+    restoredAt: new Date().toISOString(),
+    reason: "candidate-baseline-restored-by-agent",
+  });
+  state.status = "applying";
+  state.activeSlice = null;
+  state.blockedReasons = [];
+  state.continuationBaseline = current;
+  writeState(checked.changeDir, state);
+  return { ...checked, ok: true, action: "slice-restore", state, deltas: [], wrote: true, attentionRequired: false, recoveryOwner: "agent" };
 }
 
 function reconcileGroundingSlice(changeDir, sliceId, options = {}) {
@@ -1454,9 +1523,9 @@ function printReport(report, json) {
 
 function runGroundingCommand(argv = process.argv.slice(2), options = {}) {
   const [action] = argv;
-  if (!new Set(["prepare", "check", "slice-start", "slice-reconcile"]).has(action)) throw new Error("grounding action must be prepare, check, slice-start, or slice-reconcile");
-  const allowed = new Set(["prepare", "check", "slice-start", "slice-reconcile", "--change", "--phase", "--slice", "--json"]);
-  const valued = new Set(["--change", "--phase", "--slice"]);
+  if (!new Set(["prepare", "check", "slice-start", "slice-invalidate", "slice-restore", "slice-reconcile"]).has(action)) throw new Error("grounding action must be prepare, check, slice-start, slice-invalidate, slice-restore, or slice-reconcile");
+  const allowed = new Set(["prepare", "check", "slice-start", "slice-invalidate", "slice-restore", "slice-reconcile", "--change", "--phase", "--slice", "--reason", "--json"]);
+  const valued = new Set(["--change", "--phase", "--slice", "--reason"]);
   for (let index = 0; index < argv.length; index += 1) {
     const value = argv[index];
     if (!allowed.has(value) && !valued.has(argv[index - 1])) throw new Error(`Unknown grounding argument: ${value}`);
@@ -1473,10 +1542,13 @@ function runGroundingCommand(argv = process.argv.slice(2), options = {}) {
   const changeDir = resolveChange(projectRoot, valueAfter("--change"));
   const sliceId = valueAfter("--slice");
   if (action.startsWith("slice-") && !sliceId) throw new Error("grounding slice actions require --slice <slice-id>");
+  if (action === "slice-invalidate" && !valueAfter("--reason")) throw new Error("grounding slice-invalidate requires --reason <text>");
   let report;
   if (action === "prepare") report = phase === "apply" ? prepareGroundingState(changeDir, { projectRoot }) : prepareGroundingLock(changeDir, { projectRoot });
   else if (action === "check") report = checkGroundingArtifacts(changeDir, { projectRoot, phase, requireReady: true });
   else if (action === "slice-start") report = startGroundingSlice(changeDir, sliceId, { projectRoot });
+  else if (action === "slice-invalidate") report = invalidateGroundingSlice(changeDir, sliceId, valueAfter("--reason"), { projectRoot });
+  else if (action === "slice-restore") report = restoreGroundingSlice(changeDir, sliceId, { projectRoot });
   else report = reconcileGroundingSlice(changeDir, sliceId, { projectRoot });
   report.phase = phase;
   report.changePath = path.relative(projectRoot, changeDir).replace(/\\/g, "/");
@@ -1495,10 +1567,12 @@ if (require.main === module) {
 
 module.exports = {
   checkGroundingArtifacts,
+  invalidateGroundingSlice,
   parseGroundingContract,
   prepareGroundingLock,
   prepareGroundingState,
   reconcileGroundingSlice,
+  restoreGroundingSlice,
   runGroundingCommand,
   startGroundingSlice,
   workspaceDelta,

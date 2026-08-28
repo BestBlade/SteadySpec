@@ -1,11 +1,11 @@
 ---
 name: "steadyspec: apply"
-description: "SteadySpec apply verb - implement slice-by-slice with proof-linked decisions and explicit re-slice events"
+description: "SteadySpec apply verb - implement RED -> GREEN -> CLEAN and invalidate directional drift"
 category: Workflow
 tags: [steadyspec, apply, workflow]
 ---
 
-SteadySpec apply verb. Requires concrete ready delegation before code: Authorized Outcome, Hard Constraints, Challengeable Assumptions, Proposed Means, Delegated Decisions, and structured challenge authority references in change-relative `path.md#markdown-anchor` form whose targets/headings are read back. Placeholder, unresolved, Agent-self-authorized outcome/constraint, malformed reference, or unbound delegation states block. Assumptions and means may change only within delegation; Authorized Outcome or Hard Constraints require explicit human decision or concrete prior delegation. Then it loops slice-by-slice with proof/TDD discipline and records drift/re-slicing.
+SteadySpec apply verb. Requires concrete ready delegation before code. It binds a completion-eligible real-entry-point proof and exact Candidate byte baseline, then runs each slice as RED -> GREEN -> CLEAN. Target and proof do not move to accommodate implementation. One strictly local repair is allowed; directional correction, a second failure, new persistent/parallel path, or failed CLEAN invalidates and restores the Candidate automatically. The delegated goal continues with a distinct strategy; only authority, outcome/hard-constraint, irreversible external-effect, or unsafe-byte decisions require human attention. A plain apply delegation defaults to sticky auto mode and does not prompt per slice or retry.
 
 On every substrate, run `steadyspec delegation-check --change <repo-relative-change-path> --phase apply --json` before implementation and stop on non-zero. It is direct structural artifact readback, not semantic proof or human acceptance.
 

@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.9.0 (source release; anti-accretion apply semantics)
+
+Apply now closes every slice as `RED -> GREEN -> CLEAN`. Completion proof must
+exercise the real entry point and reject a plausible wrong shortcut; test count
+and fixture-only checks do not substitute for coverage. Target and proof stay
+fixed while a candidate is active. One strictly local repair is allowed;
+directional correction, a second failure, a new persistent/parallel path, or a
+failed CLEAN invalidates the candidate and requires baseline restoration before
+a fresh candidate.
+
+The apply-time intent-expansion transaction and end-of-change global refactor
+were removed. Archive finalization keeps its bounded human transaction. A prior
+question, rescue, or structural reset now narrows first-direction claims instead
+of permanently failing a later restored and freshly proven CLEAN candidate.
+
+The same lifecycle now governs the older optional mechanisms instead of
+declaring them obsolete. Grounding persists candidate invalidation and permits a
+fresh candidate only after its continuation baseline is restored; an unchanged
+target/binding may be reused. Closure no longer cycles Evaluator
+`fix-required` or a second proof failure back to Builder. Candidate drift and
+undeclared/protected Builder paths also invalidate, `approve`/`reject` patch
+adoption is removed, and reset refuses to turn invalidated bytes into a new
+lineage. Reopening an interrupted Evaluator preserves the used Builder and
+proof evidence and returns only to `evaluator-required`. The obsolete
+max-cycle/recurrence/no-progress configuration and
+Evaluator cycle-attribution repair path were deleted. Cross-review remains an
+observer and assurance retains downstream binding invalidation.
+
+Candidate invalidation now preserves the delegated goal instead of returning
+ordinary recovery work to the user. Apply and Closure share an ignored exact-byte
+transaction for declared implementation paths; safe invalidation restores the
+pre-Candidate baseline, restores Grounding or atomically resets Closure, and
+continues with a distinct strategy. Plain apply delegation defaults to sticky
+`auto`. Runtime reports expose `attentionRequired`, `continuationOwner`, and
+`recoveryOwner`; only authority, irreversible effects, or unsafe indistinguishable
+bytes transfer control to a human. Explore/propose reversible work and archive
+doc investigation no longer use ceremonial mode prompts; archive keeps one real
+human finalization decision.
+
+Risk visibility and interruption are now separate. Hard high-risk triggers stay
+must-read, but a reversible technical re-slice inside ready Delegated Decisions
+remains Agent-owned; `high` alone no longer manufactures `needs-user`.
+
+`0.9.0` is released from the GitHub source on `master` and remains unpublished
+to npm. Current repository dogfood and smokes do not prove causal reduction of
+accretion or host-enforced worktree isolation.
+
 ## 0.8.0 (development candidate; mechanism implemented, effectiveness unproven)
 
 dev0.8 introduces Grounding Before Commitment as a candidate addition to the

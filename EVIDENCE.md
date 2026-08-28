@@ -87,6 +87,73 @@ This section records the pre-release candidate capture. Current tag, GitHub
 Release, and remote CI status are external evidence and must be checked against
 the exact remote SHA; this historical capture is not itself a release claim.
 
+## v0.9.0 (anti-accretion source-release evidence)
+
+v0.9 was implemented on SteadySpec itself as a real repository change, not a
+fixture replay. The contraction removed apply-time intent expansion, the unused
+private proposal-patching transaction, the end-of-change global refactor, and
+Closure's patch-forward loops. The sufficiency pass then found the missing
+inverse: invalidating bad bytes without restoring them would protect cleanliness
+but return mechanical work to the user. v0.9 therefore adds one shared local
+Candidate recovery mechanism, reused by light Apply, Grounding, and Closure.
+
+This addition is not described as free. It adds `candidate.js`,
+`candidate-recovery.js`, ignored runtime snapshots, fingerprints, and state. It
+adds no canonical change artifact or persistent test harness. Its justification
+is the exact capability gap: preserve pre-existing dirty bytes, discard a failed
+Candidate, and keep the delegated goal Agent-owned without inventing three
+different rollback paths.
+
+Direct candidate observations on 2026-08-28:
+
+- repository search finds no live intent-expansion, proposal-patching, or
+  end-of-change global-refactor path outside this historical statement;
+- repository search finds no live max-cycle/recurrence/no-progress repair
+  setting, incomplete-delta approve/reject path, or Evaluator
+  cycle-attribution repair;
+- an isolated Candidate CLI run preserved a pre-existing dirty file byte for
+  byte, removed a Candidate-created file, rejected out-of-bound drift without
+  overwriting it, detected committed-candidate drift, and completed both
+  restore/retry and commit/finalize paths;
+- an isolated Grounding CLI run moved an active failed slice to
+  `re-ground-required`, restored the exact dirty continuation baseline, ran
+  `slice-restore`, and returned to `applying` with the unchanged binding;
+- an isolated Closure CLI run captured the pre-Builder dirty bytes, observed a
+  post-Builder proof failure as `candidate-invalidated`, restored those bytes,
+  verified the full Candidate manifest, and atomically archived/reset the old
+  lineage with `attentionRequired=false`;
+- the same Closure transition set still observed second proof failure and
+  Evaluator `fix-required` invalidate the Candidate rather than reopening
+  Builder, and rejected `reopen` for invalidated bytes;
+- a separate real-CLI transition observed interrupted-Evaluator `reopen`
+  return only to `evaluator-required` at cycle 1 while preserving the used
+  Builder record, proof results, and evidence identity; an attempted
+  `--builder-before` shortcut then failed with exit 2;
+- a source-level attention-routing gate confirmed that `high` risk alone no
+  longer sets Candidate `attentionRequired`, and that Verify records mechanical
+  Grounding/risk misclassification as Agent-owned gaps instead of manufacturing
+  `pendingUserDecisions`; this is a contract/source observation, not host E2E;
+- a zero-reference audit across every shipped Claude workflow found no named
+  function or top-level constant that appears only at its declaration after
+  obsolete copied blocks were removed; it does not prove general reachability;
+- `node --check` passed for all 17 shipped `bin/` and `en/runtime/` JavaScript
+  files. `npm test` passed, but remains only a direct CLI help smoke and is not
+  represented as feature coverage;
+- the removed internal kind now fails closed with
+  `KIND: --kind must be archive-finalize`;
+- an actual `npm pack`, fresh temporary install, installed-copy init, and
+  installed-copy Candidate lifecycle passed for version `0.9.0`; the
+  package contains 118 files, writes `.steadyspec/runtime/` to `.gitignore`,
+  restores arbitrary binary bytes, removes a Candidate-created file, and
+  completes commit/finalize.
+
+These observations establish the implemented local file-recovery and state
+transitions at their declared boundary. The isolated repositories exercise real
+processes and filesystem state, but not a Claude/Codex host workflow end to end.
+They do not prove every host follows automatic continuation, that external side
+effects can be rolled back, or that code accretion, test theater, human
+intervention time, or total task cost has causally improved.
+
 ## v0.8.0-dev.1 (source-only real-work candidate)
 
 dev0.8 adds compact Grounding Contract v3 to the full-governed existing-system

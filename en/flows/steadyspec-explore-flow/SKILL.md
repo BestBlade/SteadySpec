@@ -65,7 +65,10 @@ topic converges into commit-ready intent.
    auto-transition. Tell the user "ready to propose? `/steadyspec:propose
    <draft-intent>`" and stop.
 
-Per CON-9, the verb operates half-auto by default. At any decision point where the agent would do multiple things in sequence, ask the user "auto / step-through / skip" and let the answer set the mode for that invocation.
+A plain explore request authorizes reversible investigation and synthesis inside
+the requested topic. Continue without mode prompts; use step-through only when
+the user asks for it. Ask before a costly/external action or a real authority
+decision, and do not auto-transition into propose or canonize artifacts.
 
 ## Read budget
 

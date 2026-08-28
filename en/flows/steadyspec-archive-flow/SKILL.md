@@ -53,9 +53,10 @@ Run `steadyspec delegation-check --change <repo-relative-change-path> --phase ar
 stops archive. The archive transaction binds the directly read proposal/trust
 fingerprint and rechecks it on commit and recovery.
 For Level 2-3 this readback includes `steadyspec grounding check --phase verify`;
-an active/re-ground-required state, non-zero question/rescue/reset
-metric, or Grounding Match other than `pass` stops archive even when behavior
-tests and Intent Match are green.
+an active/re-ground-required state or Grounding Match other than `pass` stops
+archive even when behavior tests and Intent Match are green. Non-zero question/
+rescue/reset counts remain visible telemetry and narrow the claim boundary; they
+do not permanently block a freshly proven CLEAN candidate.
 
 Before the five ordinary archive gates, archive-flow applies the optional v0.6
 closure pre-gate. This is still the `archive` verb; `closure` remains a
@@ -77,13 +78,16 @@ deterministic support command under `verify`, not a sixth governed verb.
    is not acceptance, correctness, truth, merge authority, release authority,
    or permission to auto-archive.
 4. For `stale`, `critic-required`, `builder-required`, `proofs-required`,
-   `evaluator-required`, `fix-required`, `needs-user`,
+   `evaluator-required`, `candidate-invalidated`, `needs-user`,
    `blocked-by-environment`, `non-convergent`, an invalid/missing state, or any
    non-zero/ambiguous check result: STOP before writing or moving archive
-   truth. Report the returned `state`, `action`, fingerprints, and residual
-   unknowns, then route back to `steadyspec-verify-flow`.
+   truth. Report `state`, `action`, `attentionRequired`, fingerprints, and
+   residual unknowns. When `attentionRequired=false`, automatically route back
+   to `steadyspec-verify-flow`; in particular, let verify run the exact
+   Candidate restore/reset action. Ask the user only when the machine result
+   identifies a real authority, irreversible-risk, or unsafe-byte boundary.
 
-Archive never launches or repairs the closure loop itself. That separation
+Archive never launches or repairs the closure candidate itself. That separation
 keeps archive deterministic about durable truth while verify owns the bounded
 Critic/Builder/proof/Evaluator progression.
 
@@ -108,9 +112,14 @@ Run a 3-layer scan to identify candidate docs that may need updates:
 
 Classify each candidate doc with confidence: `must-update` (direct link or strong identifier match) / `should-check` (mentions identifier, weaker signal) / `unlikely` (convention only, no signal).
 
-- For each `must-update` not yet updated in this change's commits: STOP. Report. User must update (typically via an extra apply slice).
-- For each `should-check`: ask the user "is doc X still accurate?" Half-auto per CON-9.
-- The situation calls for `steadyspec-doc-sync` — surface this for the user-confirmed must-update + should-check list.
+- For each `must-update` not yet updated in this change's commits: STOP archive
+  and automatically route the Agent to doc-sync/apply; do not ask the user to
+  perform the edit.
+- For each `should-check`: inspect the source and document. Resolve repository
+  facts as Agent work; request attention only when the remaining question is a
+  product/domain/authority judgment.
+- The situation calls for `steadyspec-doc-sync` — use it for the resolved
+  must-update and should-check list.
 
 If `--thorough` flag is passed, additionally run Layer 2b (parse changed source files for declarations and grep each as identifier reference). Default mode skips Layer 2b for performance (target: <5s on 100k-LOC project; if first-dogfood reveals >10s, escalate to v0.3 budget design).
 
@@ -158,13 +167,15 @@ Before writing archive.md:
 
 ## Rollup trigger check (after gates pass, before write)
 
-Read the last 10 archived changes' debt / fallback / finding fields. If 3 or more mention the same module or keyword, the situation calls for `steadyspec-strategy-rollup` — surface this; let the agent reach for rollup based on its description. Per CON-9 and the user's standing E=auto preference (recorded in prior grill answers), rollup may auto-run; record its output digest as a sibling artifact and reference it from the archive.md.
+Read the last 10 archived changes' debt / fallback / finding fields. If 3 or more mention the same module or keyword, the situation calls for `steadyspec-strategy-rollup` — surface this; let the agent reach for rollup based on its description. A standing auto preference may authorize it; otherwise keep the signal visible without manufacturing another archive prerequisite. Record any output digest as a sibling artifact and reference it from archive.md.
 
 ## Archive write
 
-Per CON-9 half-auto, ask the user "ready to write archive? auto / step-through / cancel".
+Ask once for the human-owned finalization decision: confirm archive or cancel.
+This is acceptance/authority, not a mode prompt and not a request to redo the
+mechanical gates.
 
-On auto / step-through:
+On confirm:
 
 1. Write `<substrate>/changes/<change-id>/archive.md` (or substrate's equivalent) with the complete fields verified in Gate 4, the durable truth results from Gate 5, promoted/parked/rejected directions when capability lane exists, and rollup link if any.
 2. If the substrate is docs mode and `steadyspec check` is available, run `steadyspec check <change-id-or-path> --phase archive --substrate docs` after writing `archive.md` and before moving/closing the change. If it fails, leave the change active, report the checker errors, and do not archive.
