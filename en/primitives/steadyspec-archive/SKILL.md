@@ -19,13 +19,17 @@ Use when implementation is complete or intentionally paused, and review/doc-sync
    Do not archive with silent incomplete tasks.
 5. Verify evidence matches the selected level.
    Do not claim evidence exists unless it is recorded.
-   For Level 2-3, require Grounding Match `pass` separately from Intent Match
-   and Evidence Credibility. Preserve repository-fact question/rescue counts,
+   Require Technical Assurance `pass` from real-entry-point and observed
+   wrong-shortcut evidence. For Level 2-3, also require Grounding Match `pass`
+   separately from Intent Match and Evidence Credibility. Preserve repository-fact question/rescue counts,
    major structural reset count, and the claim boundary; packet completeness
    and drift history are not delivery proof.
 6. Record final decisions, rejected alternatives worth preserving, accepted debt, fallback, human decision records, strategy rollup links, and follow-up.
    Do not hide human-owned decisions, debt, fallback, or strategy signals inside archive prose.
 7. Archive, close, or mark paused according to the substrate.
+8. After terminal archived state only, run `steadyspec candidate
+   finalize-change --change <original-change-path> --json`. Cleanup failure is
+   Agent-owned and does not authorize repeating the archive transaction.
 
 Report final status, archive/close location, review result, docs/spec sync result, evidence summary, human decisions, strategy signals, accepted debt, fallback, and follow-up items.
 

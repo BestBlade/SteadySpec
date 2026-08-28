@@ -981,8 +981,53 @@ function validateBasisIds(value, knownIds, results, context, required = true) {
   return ids;
 }
 
+function validateImplementationDisposition(value, projectRoot, knownIds, allowedPaths, results) {
+  const kinds = new Set(["reuse", "repair", "extend", "replace", "new"]);
+  if (!value || typeof value !== "object" || Array.isArray(value) || !kinds.has(value.kind)) {
+    error(results, "GROUNDING_PLAN_DISPOSITION_INVALID", "grounding-slice-plan.json", "implementationDisposition kind must be reuse, repair, extend, replace, or new.");
+    return null;
+  }
+  const basisIds = validateBasisIds(value.basisIds, knownIds, results, "implementation disposition");
+  const needsNoExisting = value.kind === "new";
+  let existingCandidate = String(value.existingCandidate || "").replace(/\\/g, "/").trim();
+  if (needsNoExisting) {
+    if (existingCandidate !== "none") error(results, "GROUNDING_PLAN_DISPOSITION_EXISTING_INVALID", "grounding-slice-plan.json", "new implementation must declare existingCandidate as none.");
+  } else {
+    existingCandidate = containedPlannedRelative(projectRoot, existingCandidate, results) || existingCandidate;
+    const absolute = path.resolve(projectRoot, ...existingCandidate.split("/"));
+    if (!existingCandidate || existingCandidate === "none" || !fs.existsSync(absolute)) {
+      error(results, "GROUNDING_PLAN_DISPOSITION_EXISTING_INVALID", "grounding-slice-plan.json", `${value.kind} requires an existing repository path.`);
+    }
+  }
+  const reason = String(value.nonReuseReason || "").trim();
+  if (new Set(["new", "replace"]).has(value.kind)) {
+    if (!reason || /^(?:none|n\/a|tbd|todo|<.*>)$/i.test(reason)) error(results, "GROUNDING_PLAN_DISPOSITION_REASON_MISSING", "grounding-slice-plan.json", `${value.kind} requires a concrete source-backed reason why reuse or repair is insufficient.`);
+  } else if (reason !== "none") {
+    error(results, "GROUNDING_PLAN_DISPOSITION_REASON_INVALID", "grounding-slice-plan.json", `${value.kind} must use nonReuseReason=none.`);
+  }
+  const supersededPaths = [];
+  if (!Array.isArray(value.supersededPaths)) {
+    error(results, "GROUNDING_PLAN_DISPOSITION_SUPERSEDED_INVALID", "grounding-slice-plan.json", "implementationDisposition requires supersededPaths as an array.");
+  } else {
+    for (const raw of value.supersededPaths) {
+      const portable = containedPlannedRelative(projectRoot, raw, results);
+      if (portable && !supersededPaths.includes(portable)) supersededPaths.push(portable);
+      else if (portable) error(results, "GROUNDING_PLAN_DISPOSITION_SUPERSEDED_INVALID", "grounding-slice-plan.json", `supersededPaths duplicates ${portable}.`);
+    }
+  }
+  if (value.kind === "replace") {
+    if (supersededPaths.length === 0) error(results, "GROUNDING_PLAN_DISPOSITION_SUPERSEDED_MISSING", "grounding-slice-plan.json", "replace requires at least one superseded path to remove.");
+    if (!supersededPaths.includes(existingCandidate)) error(results, "GROUNDING_PLAN_DISPOSITION_EXISTING_NOT_SUPERSEDED", "grounding-slice-plan.json", "replace must include existingCandidate in supersededPaths.");
+    const editable = new Set(allowedPaths.filter((item) => item.mode === "edit").map((item) => item.path));
+    for (const portable of supersededPaths) if (!editable.has(portable)) error(results, "GROUNDING_PLAN_DISPOSITION_SUPERSEDED_UNBOUND", "grounding-slice-plan.json", `${portable} must be an allowed edit path before replacement can remove it.`);
+  } else if (supersededPaths.length > 0) {
+    error(results, "GROUNDING_PLAN_DISPOSITION_SUPERSEDED_INVALID", "grounding-slice-plan.json", `${value.kind} cannot declare supersededPaths; use replace when an old provider will be removed.`);
+  }
+  return { kind: value.kind, existingCandidate, basisIds, nonReuseReason: reason, supersededPaths };
+}
+
 function validateSlicePlan(plan, changeDir, projectRoot, lock, expectedSlice, results) {
-  if (!plan || plan.schemaVersion !== 1 || plan.contractVersion !== 1 || plan.recordType !== "grounding-slice-plan") {
+  if (!plan || plan.schemaVersion !== 2 || plan.contractVersion !== 1 || plan.recordType !== "grounding-slice-plan") {
     error(results, "GROUNDING_PLAN_SCHEMA_INVALID", "grounding-slice-plan.json", "Slice plan has an invalid schema identity.");
     return null;
   }
@@ -1044,10 +1089,11 @@ function validateSlicePlan(plan, changeDir, projectRoot, lock, expectedSlice, re
       compatibilityCases.push({ case: item?.case, treatment: item?.treatment, basisIds });
     }
   }
+  const implementationDisposition = validateImplementationDisposition(semantic?.implementationDisposition, projectRoot, knownIds, allowedPaths, results);
   return {
     raw: plan,
     allowedPaths,
-    expectedSemanticDeltas: { noveltyIds, ownerDependency, compatibilityCases },
+    expectedSemanticDeltas: { noveltyIds, ownerDependency, compatibilityCases, implementationDisposition },
     planFingerprint: fingerprint(plan),
   };
 }
@@ -1170,13 +1216,51 @@ function validateGroundingOutcome(changeDir, state, results) {
   return { expected, observed, metrics, issues, outcomeFields };
 }
 
-function validateArchivedReconciliations(state, changeDir, results) {
+function validateArchivedReconciliations(state, changeDir, projectRoot, lock, results) {
   if (!state?.reconciliations?.length) return;
   const rows = parseReconciliationRows(changeDir, results);
+  const knownIds = knownGroundingIds(lock);
+  const containedDispositionPath = (value) => {
+    const portable = String(value || "").replace(/\\/g, "/").trim();
+    if (!portable || path.isAbsolute(portable) || /^[A-Za-z]:/.test(portable)
+        || portable.split("/").some((segment) => !segment || segment === "." || segment === "..")) return false;
+    const relation = path.relative(projectRoot, path.resolve(projectRoot, ...portable.split("/")));
+    return Boolean(relation) && relation !== ".." && !relation.startsWith(`..${path.sep}`) && !path.isAbsolute(relation);
+  };
   for (const entry of state.reconciliations) {
     const current = rows.filter((row) => row.Slice === entry.sliceId);
     if (fingerprint(current) !== entry.evidenceFingerprint) {
       error(results, "GROUNDING_RECONCILIATION_TAMPER", "evidence.md", `Archived reconciliation evidence changed for ${entry.sliceId}.`);
+    }
+    const disposition = entry.implementationDisposition;
+    const validKind = new Set(["reuse", "repair", "extend", "replace", "new"]).has(disposition?.kind);
+    const validBasis = Array.isArray(disposition?.basisIds) && disposition.basisIds.length > 0
+      && disposition.basisIds.every((id) => knownIds.has(id));
+    const validExisting = disposition?.kind === "new"
+      ? disposition?.existingCandidate === "none"
+      : containedDispositionPath(disposition?.existingCandidate);
+    const needsReason = new Set(["new", "replace"]).has(disposition?.kind);
+    const dispositionReason = String(disposition?.nonReuseReason || "").trim();
+    const validReason = needsReason
+      ? Boolean(dispositionReason) && !/^(?:none|n\/a|tbd|todo|<.*>)$/i.test(dispositionReason)
+      : disposition?.nonReuseReason === "none";
+    const validSuperseded = disposition?.kind === "replace"
+      ? Array.isArray(disposition?.supersededPaths) && disposition.supersededPaths.length > 0
+        && disposition.supersededPaths.every(containedDispositionPath)
+        && disposition.supersededPaths.includes(disposition.existingCandidate)
+      : Array.isArray(disposition?.supersededPaths) && disposition.supersededPaths.length === 0;
+    if (!validKind || !validBasis || !validExisting || !validReason || !validSuperseded) {
+      error(results, "GROUNDING_RECONCILIATION_DISPOSITION_MISSING", "grounding-state.json", `${entry.sliceId} lacks a valid source-bound implementation disposition; rerun the slice from a restored Candidate before archive.`);
+      continue;
+    }
+    if (disposition.kind === "replace") {
+      for (const portable of disposition.supersededPaths) {
+        if (fs.existsSync(path.resolve(projectRoot, ...portable.split("/")))) {
+          error(results, "GROUNDING_RECONCILIATION_SUPERSEDED_PATH_REMAINS", portable, `${entry.sliceId} declared ${portable} superseded, but it still exists.`);
+        }
+      }
+    } else if (disposition.kind !== "new" && !fs.existsSync(path.resolve(projectRoot, ...disposition.existingCandidate.split("/")))) {
+      error(results, "GROUNDING_RECONCILIATION_EXISTING_PROVIDER_MISSING", disposition.existingCandidate, `${entry.sliceId} declared ${disposition.kind} of ${disposition.existingCandidate}, but that provider no longer exists.`);
     }
   }
 }
@@ -1188,7 +1272,7 @@ function writeState(changeDir, state) {
 }
 
 function validateApplyWorkspace(state, changeDir, projectRoot, lock, results) {
-  validateArchivedReconciliations(state, changeDir, results);
+  validateArchivedReconciliations(state, changeDir, projectRoot, lock, results);
   if (state.status === "re-ground-required") {
     error(results, "GROUNDING_RE_GROUND_REQUIRED", "grounding-state.json", `Implementation is blocked: ${(state.blockedReasons || []).join("; ") || "unplanned delta"}.`);
     return { workspace: workspaceObservation(projectRoot, changeDir), deltas: [] };
@@ -1248,7 +1332,9 @@ function prepareGroundingState(changeDir, options = {}) {
     const sameBinding = previous.schemaVersion === 2 && canonicalJson(previous.binding) === canonicalJson(binding);
     if (previous.schemaVersion === 2) {
       const deltas = workspaceDelta(previous.continuationBaseline, workspace);
-      if (deltas.length > 0) {
+      const restoredRejectedBaseline = previous.status === "reconciled" && !sameBinding && previous.baseline?.workspace
+        && workspaceDelta(previous.baseline.workspace, workspace).length === 0;
+      if (deltas.length > 0 && !restoredRejectedBaseline) {
         const code = previous.status === "re-ground-required"
           ? "GROUNDING_RECOVERY_REQUIRES_BASELINE"
           : "GROUNDING_PREPARE_WOULD_LAUNDER_DELTA";
@@ -1271,7 +1357,10 @@ function prepareGroundingState(changeDir, options = {}) {
         ? "legacy-checkpoint-migration"
         : previous.status === "re-ground-required"
           ? (sameBinding ? "candidate-baseline-restored" : "candidate-baseline-restored-with-new-binding")
-          : "new-grounding-binding",
+          : previous.status === "reconciled" && !sameBinding && previous.baseline?.workspace
+              && workspaceDelta(previous.baseline.workspace, workspace).length === 0
+            ? "rejected-direction-baseline-restored-with-new-binding"
+            : "new-grounding-binding",
     });
   }
   const now = new Date().toISOString();
@@ -1493,6 +1582,7 @@ function reconcileGroundingSlice(changeDir, sliceId, options = {}) {
     startCheckpointFingerprint: state.activeSlice.startCheckpointFingerprint,
     deltaFingerprint: fingerprint(deltas),
     changedSurfaces: deltas.map((item) => item.path),
+    implementationDisposition: state.activeSlice.expectedSemanticDeltas.implementationDisposition,
     evidenceFingerprint: fingerprint(rows),
   });
   state.status = "reconciled";

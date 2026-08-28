@@ -1,4 +1,4 @@
-schemaVersion: 1
+schemaVersion: 2
 
 # Evidence: <title>
 
@@ -13,6 +13,8 @@ schemaVersion: 1
 | Linked Decisions | <decision ids or None> |
 | Fallback | <fallback or None> |
 | Accepted Debt | <debt or None> |
+| Real Entry Point | <product entry point actually exercised> |
+| Wrong Shortcut Rejection | <shortcut>; check: <negative control>; observed: <rejection output> |
 
 ## Grounding Reconciliation
 

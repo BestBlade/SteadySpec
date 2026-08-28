@@ -311,6 +311,34 @@ function normalizedCandidatePaths(values) {
   return [...new Set((values || []).map(value => String(value || '').replace(/\\/g, '/').replace(/^\.\//, '').trim()).filter(Boolean))].sort()
 }
 
+function normalizedImplementationDisposition(value) {
+  return {
+    kind: String(value?.kind || '').trim(),
+    existingCandidate: String(value?.existingCandidate || '').replace(/\\/g, '/').replace(/^\.\//, '').trim(),
+    nonReuseReason: String(value?.nonReuseReason || '').trim(),
+    supersededPaths: normalizedCandidatePaths(value?.supersededPaths),
+  }
+}
+
+function validateImplementationDisposition(value, candidatePaths) {
+  const disposition = normalizedImplementationDisposition(value)
+  const errors = []
+  if (!['reuse', 'repair', 'extend', 'replace', 'new'].includes(disposition.kind)) errors.push('implementation-disposition-kind-invalid')
+  const noExisting = disposition.existingCandidate === 'none'
+  if (disposition.kind === 'new' && !noExisting) errors.push('new-must-declare-no-existing-candidate')
+  if (disposition.kind !== 'new' && (noExisting || !disposition.existingCandidate || /^(?:tbd|todo|<.*>)$/i.test(disposition.existingCandidate))) errors.push('non-new-must-name-existing-candidate')
+  const needsReason = ['replace', 'new'].includes(disposition.kind)
+  const concreteReason = disposition.nonReuseReason && !/^(?:none|n\/a|tbd|todo|<.*>)$/i.test(disposition.nonReuseReason)
+  if (needsReason && !concreteReason) errors.push('non-reuse-reason-missing')
+  if (!needsReason && disposition.nonReuseReason !== 'none') errors.push('non-reuse-reason-unexpected')
+  if (disposition.kind === 'replace' && disposition.supersededPaths.length === 0) errors.push('replace-superseded-paths-missing')
+  if (disposition.kind !== 'replace' && disposition.supersededPaths.length > 0) errors.push('superseded-paths-require-replace')
+  if (disposition.kind === 'replace' && !disposition.supersededPaths.includes(disposition.existingCandidate)) errors.push('replace-must-supersede-existing-candidate')
+  const edits = new Set(normalizedCandidatePaths(candidatePaths))
+  for (const candidatePath of disposition.supersededPaths) if (!edits.has(candidatePath)) errors.push(`superseded-path-not-editable:${candidatePath}`)
+  return { ok: errors.length === 0, disposition, errors }
+}
+
 async function recoverCandidateTransaction(changeRoot, workflowPhase, sliceId, reason, groundingRequired, groundingStateStatus) {
   let status = await runCandidateTransaction('status', changeRoot, workflowPhase, sliceId)
   let report = status.report
@@ -415,7 +443,7 @@ const CHANGE_CONTEXT_SCHEMA = {
 const GROUNDING_SLICE_PLAN_SCHEMA = {
   type: 'object',
   properties: {
-    schemaVersion: { type: 'number' },
+    schemaVersion: { type: 'number', enum: [2] },
     contractVersion: { type: 'number' },
     recordType: { type: 'string' },
     changeId: { type: 'string' },
@@ -448,8 +476,19 @@ const GROUNDING_SLICE_PLAN_SCHEMA = {
             required: ['case', 'treatment', 'basisIds'],
           },
         },
+        implementationDisposition: {
+          type: 'object',
+          properties: {
+            kind: { type: 'string', enum: ['reuse', 'repair', 'extend', 'replace', 'new'] },
+            existingCandidate: { type: 'string' },
+            basisIds: { type: 'array', items: { type: 'string' } },
+            nonReuseReason: { type: 'string' },
+            supersededPaths: { type: 'array', items: { type: 'string' } },
+          },
+          required: ['kind', 'existingCandidate', 'basisIds', 'nonReuseReason', 'supersededPaths'],
+        },
       },
-      required: ['ownerDependency'],
+      required: ['ownerDependency', 'implementationDisposition'],
     },
   },
   required: ['schemaVersion', 'contractVersion', 'recordType', 'changeId', 'sliceId', 'behavior', 'proofSignal', 'coverageLimit', 'allowedPaths', 'expectedSemanticDeltas'],
@@ -499,8 +538,10 @@ const SLICE_RESULT_SCHEMA = {
     externalSideEffectDetail: { type: 'string' },
     recoveryOwner: { type: 'string', enum: ['agent', 'user', 'shared'] },
     freshCandidateStrategy: { type: 'string' },
+    wrongShortcutRejected: { type: 'boolean' },
+    wrongShortcutObservation: { type: 'string' },
   },
-  required: ['sliceIndex', 'proofSignal', 'proofResult', 'externalSideEffects', 'externalSideEffectDetail', 'recoveryOwner', 'freshCandidateStrategy'],
+  required: ['sliceIndex', 'proofSignal', 'proofResult', 'externalSideEffects', 'externalSideEffectDetail', 'recoveryOwner', 'freshCandidateStrategy', 'wrongShortcutRejected', 'wrongShortcutObservation'],
 }
 
 const EVIDENCE_ENTRY_SCHEMA = {
@@ -513,8 +554,10 @@ const EVIDENCE_ENTRY_SCHEMA = {
     fallback: { type: 'string' },
     acceptedDebt: { type: 'string' },
     linkedDecisionIds: { type: 'string' },
+    realEntryPoint: { type: 'string' },
+    wrongShortcutRejection: { type: 'string' },
   },
-  required: ['proofCommand', 'result', 'outputSummary', 'coverageLimit', 'fallback', 'acceptedDebt', 'linkedDecisionIds'],
+  required: ['proofCommand', 'result', 'outputSummary', 'coverageLimit', 'fallback', 'acceptedDebt', 'linkedDecisionIds', 'realEntryPoint', 'wrongShortcutRejection'],
 }
 
 const EVIDENCE_PATH_CHECK_SCHEMA = {
@@ -542,8 +585,10 @@ const SLICE_CLEAN_SCHEMA = {
     proofCommand: { type: 'string' },
     proofResult: { type: 'string', enum: ['pass', 'fail', 'blocked'] },
     outputSummary: { type: 'string' },
+    wrongShortcutRejected: { type: 'boolean' },
+    wrongShortcutObservation: { type: 'string' },
   },
-  required: ['clean', 'targetUnchanged', 'proofUnchanged', 'oneAuthoritativePath', 'noUnplannedPersistentConcepts', 'removed', 'blockers', 'proofCommand', 'proofResult', 'outputSummary'],
+  required: ['clean', 'targetUnchanged', 'proofUnchanged', 'oneAuthoritativePath', 'noUnplannedPersistentConcepts', 'removed', 'blockers', 'proofCommand', 'proofResult', 'outputSummary', 'wrongShortcutRejected', 'wrongShortcutObservation'],
 }
 
 // BEGIN EVIDENCE CONTINUITY PURE
@@ -555,8 +600,49 @@ const EVIDENCE_REQUIRED_FIELDS = [
   "linkedDecisionIds",
   "fallback",
   "acceptedDebt",
+  "realEntryPoint",
+  "wrongShortcutRejection",
 ]
+const TECHNICAL_EVIDENCE_FIELDS = ["realEntryPoint", "wrongShortcutRejection"]
 const EVIDENCE_RESULT_VALUES = ["pass", "fail", "drift", "fallback", "blocked"]
+
+function unfinishedTechnicalEvidenceValue(value) {
+  return !String(value || "").trim()
+    || /^(?:none|n\/a|tbd|todo|<.*>)$/i.test(String(value).trim())
+    || /<[^>\r\n]+>/.test(String(value))
+    || String(value).includes("evidence-migration-unavailable")
+}
+
+function unobservedWrongShortcutValue(value) {
+  return unfinishedTechnicalEvidenceValue(value)
+    || /^(?:not observed|unknown|unavailable)\b/i.test(String(value || "").trim())
+}
+
+function wrongShortcutRejectionIsBound(entry) {
+  const rejection = String(entry?.wrongShortcutRejection || "")
+  if (unfinishedTechnicalEvidenceValue(rejection)) return false
+  const match = rejection.match(/\bcheck\s*:\s*([\s\S]+?)\s*;\s*observed\s*:\s*([\s\S]+)$/i)
+  if (!match) return false
+  const negativeControl = match[1].trim()
+  const observation = match[2].trim()
+  return !unfinishedTechnicalEvidenceValue(negativeControl)
+    && negativeControl !== String(entry?.proofCommand || "").trim()
+    && !unobservedWrongShortcutValue(observation)
+}
+
+function technicalVerificationErrors(value, expectedSliceIndex, expectedProofCommand) {
+  const errors = []
+  if (Number(value?.sliceIndex) !== Number(expectedSliceIndex)) errors.push("slice-index-mismatch")
+  if (!expectedProofCommand || value?.proofCommand !== expectedProofCommand) errors.push("proof-command-mismatch")
+  if (unfinishedTechnicalEvidenceValue(value?.realEntryPoint)) errors.push("real-entry-point-unproven")
+  if (unfinishedTechnicalEvidenceValue(value?.wrongShortcut)) errors.push("wrong-shortcut-unfinished")
+  if (unfinishedTechnicalEvidenceValue(value?.wrongShortcutCheck)) errors.push("wrong-shortcut-check-unfinished")
+  if (value?.wrongShortcutCheck === expectedProofCommand) errors.push("wrong-shortcut-check-equals-proof")
+  if (unobservedWrongShortcutValue(value?.wrongShortcutObservation)) {
+    errors.push("wrong-shortcut-rejection-unobserved")
+  }
+  return errors
+}
 
 function validateEvidenceSource(source) {
   const normalized = {
@@ -748,7 +834,7 @@ function parsePreservedEvidence(text, view) {
 function normalizeEvidenceDocument(source) {
   const checked = validateEvidenceSource(source)
   const view = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     sourceStatus: checked.source.status,
     sourceFormat: checked.source.status === "absent" ? "absent" : "unknown",
     sourceText: checked.source.content,
@@ -773,6 +859,9 @@ function normalizeEvidenceDocument(source) {
   }
 
   const parseText = checked.source.content.replace(/^\uFEFF/, "")
+  const schemaMatch = parseText.match(/^schemaVersion:\s*(\d+)\s*$/m)
+  view.schemaVersion = schemaMatch ? Number(schemaMatch[1]) : 1
+  if (![1, 2].includes(view.schemaVersion)) view.blockingErrors.push(`unsupported-evidence-schema:${view.schemaVersion}`)
   view.groundingReconciliations = parseGroundingReconciliationRows(parseText)
   parsePreservedEvidence(parseText, view)
   const sliceMatches = [...parseText.matchAll(/^## Slice ([^:\r\n]+):[ \t]*(.*)$/gm)]
@@ -807,6 +896,8 @@ function normalizeEvidenceDocument(source) {
       linkedDecisionIds: rows["Linked Decisions"],
       fallback: rows.Fallback,
       acceptedDebt: rows["Accepted Debt"],
+      realEntryPoint: rows["Real Entry Point"],
+      wrongShortcutRejection: rows["Wrong Shortcut Rejection"],
     }
     if (!sliceIndex || seenIndices.has(sliceIndex)) {
       view.blockingErrors.push(`duplicate-or-missing-slice-index:${sliceIndex || "unknown"}`)
@@ -822,7 +913,7 @@ function normalizeEvidenceDocument(source) {
       if (typeof entry[field] !== "string" || entry[field].length === 0) {
         entry[field] = `evidence-migration-unavailable:${field}`
         view.gaps.push(`evidence-migration-unavailable:${field}@slice-${sliceIndex}`)
-        view.blockingErrors.push(`malformed-canonical-slice:${sliceIndex}`)
+        if (!(view.schemaVersion === 1 && TECHNICAL_EVIDENCE_FIELDS.includes(field))) view.blockingErrors.push(`malformed-canonical-slice:${sliceIndex}`)
       }
     }
     if (!EVIDENCE_RESULT_VALUES.includes(entry.result)) {
@@ -833,15 +924,15 @@ function normalizeEvidenceDocument(source) {
   }
   view.driftEvents = parseEvidenceEvents(parseText, "Drift Event Log", ["timestamp", "slice", "type", "action"], view)
   view.reSliceEvents = parseEvidenceEvents(parseText, "Re-slice Event Log", ["timestamp", "slice", "type", "risk", "owner", "impact"], view)
-  view.sourceFormat = view.preservedSources.length > 0 ? "mixed" : "canonical-v1"
+  view.sourceFormat = view.preservedSources.length > 0 ? "mixed" : `canonical-v${view.schemaVersion}`
   const changeIdMatch = parseText.match(/^# Evidence Record:\s*(.+)$/m)
   const changeId = changeIdMatch ? changeIdMatch[1].trim() : "change"
-  if (renderEvidenceDocument(view, changeId) !== checked.source.content
+  if (renderEvidenceDocument(view, changeId, view.schemaVersion) !== checked.source.content
       && !view.preservedSources.includes(checked.source.content)) {
     view.preservedSources.push(checked.source.content)
     view.gaps.push("evidence-migration-unavailable:unconsumed-source-content")
   }
-  view.sourceFormat = view.preservedSources.length > 0 ? "mixed" : "canonical-v1"
+  view.sourceFormat = view.preservedSources.length > 0 ? "mixed" : `canonical-v${view.schemaVersion}`
   if (view.preservedSources.length > 0 && !view.gaps.includes("evidence-migration-unavailable:preserved-source-fields")) {
     view.gaps.push("evidence-migration-unavailable:preserved-source-fields")
   }
@@ -884,7 +975,10 @@ function mergeEvidenceEvents(existing, incoming, fields, keyFields, conflicts, k
   return { result, changed }
 }
 
-function renderEvidenceSlice(entry) {
+function renderEvidenceSlice(entry, schemaVersion = 2) {
+  const technicalRows = schemaVersion >= 2
+    ? `| Real Entry Point | ${encodeEvidenceCell(entry.realEntryPoint)} |\n| Wrong Shortcut Rejection | ${encodeEvidenceCell(entry.wrongShortcutRejection)} |\n`
+    : ""
   return `## Slice ${entry.sliceIndex}: ${encodeEvidenceCell(entry.behavior)}
 
 | Field | Value |
@@ -896,6 +990,7 @@ function renderEvidenceSlice(entry) {
 | Linked Decisions | ${encodeEvidenceCell(entry.linkedDecisionIds)} |
 | Fallback | ${encodeEvidenceCell(entry.fallback)} |
 | Accepted Debt | ${encodeEvidenceCell(entry.acceptedDebt)} |
+${technicalRows}
 `
 }
 
@@ -921,7 +1016,7 @@ function evidenceOverallStatusForSlices(slices) {
   return results.every((result) => result === "pass") ? "all-passed" : "partial"
 }
 
-function renderEvidenceDocument(view, changeId) {
+function renderEvidenceDocument(view, changeId, schemaVersion = 2) {
   const slices = [...(view.slices || [])].sort((left, right) => {
     const leftNumber = Number(left.sliceIndex)
     const rightNumber = Number(right.sliceIndex)
@@ -939,14 +1034,14 @@ function renderEvidenceDocument(view, changeId) {
   const overallStatus = evidenceOverallStatusForSlices(slices)
   return `# Evidence Record: ${changeId}
 
-schemaVersion: 1
+schemaVersion: ${schemaVersion}
 
 ## Decision Provenance
 
 This canonical continuity record preserves prior slice evidence and appends only
 non-conflicting, proof-bound results. Human confirmation is not inferred.
 
-${slices.map(renderEvidenceSlice).join("\n")}## Drift Event Log
+${slices.map((entry) => renderEvidenceSlice(entry, schemaVersion)).join("\n")}## Drift Event Log
 
 | Timestamp | Slice | Type | Action |
 |-----------|-------|------|--------|
@@ -991,7 +1086,13 @@ function mergeEvidenceDocument(view, newEntries, newDriftEvents, newReSliceEvent
       slices.push(entry)
       changed = true
     } else if (!evidenceObjectsEqual(existing, entry, sliceFields)) {
-      conflicts.push({ kind: "slice-conflict", sliceIndex: entry.sliceIndex })
+      const stableFields = sliceFields.filter((field) => !TECHNICAL_EVIDENCE_FIELDS.includes(field))
+      const legacyTechnicalGap = TECHNICAL_EVIDENCE_FIELDS.every((field) => String(existing[field] || "").includes("evidence-migration-unavailable"))
+      const concreteUpgrade = TECHNICAL_EVIDENCE_FIELDS.every((field) => entry[field] && !entry[field].includes("evidence-migration-unavailable"))
+      if (evidenceObjectsEqual(existing, entry, stableFields) && legacyTechnicalGap && concreteUpgrade) {
+        Object.assign(existing, entry)
+        changed = true
+      } else conflicts.push({ kind: "slice-conflict", sliceIndex: entry.sliceIndex })
     }
   }
   const drift = mergeEvidenceEvents(
@@ -1044,11 +1145,18 @@ function evidenceVerificationPolicy(view) {
     return { evidenceCredibility: "blocked", archiveAllowed: false, requiredNext: "stop", gaps: [...(view.gaps || []), ...(view.blockingErrors || [])] }
   }
   const sentinelGaps = []
+  const technicalSentinelGaps = []
   for (const entry of view.slices || []) {
     for (const field of ["behavior", ...EVIDENCE_REQUIRED_FIELDS]) {
       if (String(entry[field] || "").includes("evidence-migration-unavailable")) {
-        sentinelGaps.push(`evidence-migration-unavailable:${field}@slice-${entry.sliceIndex || "unknown"}`)
+        const gap = `evidence-migration-unavailable:${field}@slice-${entry.sliceIndex || "unknown"}`
+        if (TECHNICAL_EVIDENCE_FIELDS.includes(field)) technicalSentinelGaps.push(gap)
+        else sentinelGaps.push(gap)
       }
+    }
+    if (unfinishedTechnicalEvidenceValue(entry.realEntryPoint)) technicalSentinelGaps.push(`real-entry-point-unproven@slice-${entry.sliceIndex || "unknown"}`)
+    if (!wrongShortcutRejectionIsBound(entry)) {
+      technicalSentinelGaps.push(`wrong-shortcut-not-observably-rejected@slice-${entry.sliceIndex || "unknown"}`)
     }
   }
   const stopResults = (view.slices || []).filter((entry) => ["fail", "drift"].includes(entry.result))
@@ -1069,6 +1177,14 @@ function evidenceVerificationPolicy(view) {
       gaps: [...(view.gaps || []), ...unresolvedResults.map((entry) => entry.result === "fallback"
         ? `fallback-is-not-proof@slice-${entry.sliceIndex}`
         : `blocked-proof-unresolved@slice-${entry.sliceIndex}`)],
+    }
+  }
+  if (technicalSentinelGaps.length > 0 || view.schemaVersion < 2) {
+    return {
+      evidenceCredibility: "gap",
+      archiveAllowed: false,
+      requiredNext: "continue",
+      gaps: [...(view.gaps || []), ...new Set(technicalSentinelGaps), ...(view.schemaVersion < 2 ? ["technical-assurance-schema-upgrade-required"] : [])],
     }
   }
   if (view.sourceStatus === "absent" || view.sourceFormat === "legacy-freeform" || view.sourceFormat === "mixed"
@@ -1119,7 +1235,7 @@ function validateEvidenceEntry(entry) {
 
 function evidenceTableLooksValid(content) {
   const rowCount = (content.match(/^\| .* \| .* \|$/gm) || []).length
-  return content.includes('| Field | Value |') && rowCount >= 7
+  return content.includes('| Field | Value |') && rowCount >= 9
 }
 
 // === Main ===
@@ -1289,7 +1405,7 @@ if (!evidenceIdentity.ok) {
 
 let currentEvidenceText = context.evidenceSource?.status === 'present'
   ? context.evidenceSource.content
-  : `# Evidence Record: ${changeId}\n\nschemaVersion: 1\n`
+  : `# Evidence Record: ${changeId}\n\nschemaVersion: 2\n`
 let priorEvidenceView = normalizeEvidenceDocument(context.evidenceSource)
 if (priorEvidenceView.blockingErrors.length > 0) {
   return {
@@ -1398,11 +1514,17 @@ for (let i = 0; i < pendingSlices.length && !continuation; i++) {
      2. The coverage limit — what this proof does NOT prove.
      3. The expected RED state (proof fails before implementation) and GREEN state (proof passes after).
      4. The real product entry point exercised by this proof.
-     5. One plausible wrong shortcut that this proof would reject.
-     6. The exact repository-relative implementation files this candidate may
+     5. One plausible wrong shortcut and the exact negative-control command or
+        steps that demonstrate the shortcut is rejected.
+     6. Inspect the existing owner/provider/seam before choosing files. Classify
+        the implementation as reuse, repair, extend, replace, or new. Name the
+        existing candidate, or use exact `none` only for new. `new` and `replace`
+        require a concrete reason why reuse/repair is insufficient; `replace`
+        must name every superseded path that the candidate will remove.
+     7. The exact repository-relative implementation files this candidate may
         edit. Name files, not directories or globs; exclude proposal/evidence
         control artifacts.
-     7. One coherent candidate strategy. If prior invalidation events exist,
+     8. One coherent candidate strategy. If prior invalidation events exist,
         it must be directionally distinct from their recorded recovery action:
         ${JSON.stringify(context.priorDriftEvents || [])}
 
@@ -1422,12 +1544,23 @@ for (let i = 0; i < pendingSlices.length && !continuation; i++) {
         expectedGreen: { type: 'string' },
         realEntryPoint: { type: 'string' },
         wrongShortcut: { type: 'string' },
+        wrongShortcutCheck: { type: 'string' },
+        implementationDisposition: {
+          type: 'object',
+          properties: {
+            kind: { type: 'string', enum: ['reuse', 'repair', 'extend', 'replace', 'new'] },
+            existingCandidate: { type: 'string' },
+            nonReuseReason: { type: 'string' },
+            supersededPaths: { type: 'array', items: { type: 'string' } },
+          },
+          required: ['kind', 'existingCandidate', 'nonReuseReason', 'supersededPaths'],
+        },
         completionEligible: { type: 'boolean' },
         ineligibilityReason: { type: 'string' },
         candidatePaths: { type: 'array', items: { type: 'string' } },
         candidateStrategy: { type: 'string' },
       },
-      required: ['proofSignal', 'proofCommand', 'coverageLimit', 'realEntryPoint', 'wrongShortcut', 'completionEligible', 'ineligibilityReason', 'candidatePaths', 'candidateStrategy'],
+      required: ['proofSignal', 'proofCommand', 'coverageLimit', 'realEntryPoint', 'wrongShortcut', 'wrongShortcutCheck', 'implementationDisposition', 'completionEligible', 'ineligibilityReason', 'candidatePaths', 'candidateStrategy'],
     }}
   )
 
@@ -1461,11 +1594,22 @@ for (let i = 0; i < pendingSlices.length && !continuation; i++) {
 
   log(`Proof: ${proofDef.proofSignal} (limit: ${proofDef.coverageLimit})`)
   let candidatePaths = normalizedCandidatePaths(proofDef.candidatePaths)
-  if (candidatePaths.length === 0 || !String(proofDef.candidateStrategy || '').trim()) {
+  const dispositionCheck = validateImplementationDisposition(proofDef.implementationDisposition, candidatePaths)
+  const implementationDisposition = dispositionCheck.disposition
+  const candidateDefinitionErrors = [...dispositionCheck.errors]
+  if (candidatePaths.length === 0) candidateDefinitionErrors.push('candidate-paths-missing')
+  if (candidatePaths.some(unfinishedTechnicalEvidenceValue)) candidateDefinitionErrors.push('candidate-path-unfinished')
+  if (unfinishedTechnicalEvidenceValue(proofDef.proofCommand)) candidateDefinitionErrors.push('proof-command-unfinished')
+  if (unfinishedTechnicalEvidenceValue(proofDef.realEntryPoint)) candidateDefinitionErrors.push('real-entry-point-unfinished')
+  if (unfinishedTechnicalEvidenceValue(proofDef.wrongShortcut)) candidateDefinitionErrors.push('wrong-shortcut-unfinished')
+  if (unfinishedTechnicalEvidenceValue(proofDef.wrongShortcutCheck)) candidateDefinitionErrors.push('wrong-shortcut-check-unfinished')
+  if (proofDef.wrongShortcutCheck === proofDef.proofCommand) candidateDefinitionErrors.push('wrong-shortcut-check-equals-proof')
+  if (unfinishedTechnicalEvidenceValue(proofDef.candidateStrategy)) candidateDefinitionErrors.push('candidate-strategy-unfinished')
+  if (candidateDefinitionErrors.length > 0) {
     sliceResults.push({
       sliceIndex: slice.index, behavior: slice.behavior, proofSignal: proofDef.proofSignal,
       proofCommand: proofDef.proofCommand, proofResult: 'blocked',
-      outputSummary: 'Candidate path or strategy declaration is incomplete.', coverageLimit: proofDef.coverageLimit,
+      outputSummary: `Candidate definition is incomplete: ${candidateDefinitionErrors.join(', ')}.`, coverageLimit: proofDef.coverageLimit,
     })
     continuation = {
       status: 'candidate-definition-ready', attentionRequired: false, continuationOwner: 'agent',
@@ -1512,12 +1656,16 @@ for (let i = 0; i < pendingSlices.length && !continuation; i++) {
        Coverage limit: ${proofDef.coverageLimit}
        Real entry point: ${proofDef.realEntryPoint}
        Wrong shortcut rejected: ${proofDef.wrongShortcut}
+       Tentative implementation disposition: ${JSON.stringify(implementationDisposition)}
 
        Read grounding.md and grounding-lock.json. Return a grounding-slice-plan
-       schema v1 object with recordType="grounding-slice-plan", exact changeId
+       schema v2 object with recordType="grounding-slice-plan", exact changeId
        and sliceId, all repository-relative edit/observe paths this slice may
        touch, grounding observation basis IDs for each path, and
-       owner/dependency treatment. Include novelty IDs or compatibility cases
+       owner/dependency treatment. Bind implementationDisposition to exact
+       grounding basis IDs that show the existing provider/seam inspection;
+       its kind, existingCandidate, nonReuseReason, and supersededPaths must
+       exactly match the tentative disposition above. Include novelty IDs or compatibility cases
        only when this slice actually introduces them. Do not invent IDs. A broad directory or catch-all
        path is invalid; name bounded files. Do not edit any file.`,
       { label: `grounding-plan-${groundingSliceId}`, phase: 'Slice', schema: GROUNDING_SLICE_PLAN_SCHEMA },
@@ -1531,6 +1679,14 @@ for (let i = 0; i < pendingSlices.length && !continuation; i++) {
         error: 'candidate-grounding-path-mismatch', status: 'blocked', attentionRequired: false, continuationOwner: 'agent',
         changeId, sliceId: groundingSliceId, candidatePaths, groundedEditPaths,
         recommendedNext: 'AUTO-CONTINUE: make the proof definition and Grounding plan name the same exact edit files before starting a Candidate.',
+      }
+    }
+    const groundedDisposition = normalizedImplementationDisposition(slicePlan.expectedSemanticDeltas?.implementationDisposition)
+    if (JSON.stringify(groundedDisposition) !== JSON.stringify(implementationDisposition)) {
+      return {
+        error: 'candidate-grounding-disposition-mismatch', status: 'blocked', attentionRequired: false, continuationOwner: 'agent',
+        changeId, sliceId: groundingSliceId, implementationDisposition, groundedDisposition,
+        recommendedNext: 'AUTO-CONTINUE: resolve the existing implementation from Grounding and make the proof definition and machine plan declare the same reuse disposition.',
       }
     }
     const planPath = `${activeIdentity.activeRoot}/grounding-slice-plan.json`
@@ -1673,11 +1829,14 @@ ${planText}`,
 
      SLICE: ${slice.behavior}
      EXACT PROOF COMMAND: ${proofDef.proofCommand}
+     EXACT WRONG-SHORTCUT CHECK: ${proofDef.wrongShortcutCheck}
      DECLARED CANDIDATE PATHS: ${candidatePaths.join(', ')}
+     IMPLEMENTATION DISPOSITION: ${JSON.stringify(implementationDisposition)}
 
-     Inspect the current diff for one authoritative path and run the exact proof
-     once. Return pass only if the proof passes, target/proof/coverage are
-     unchanged, and no superseded or parallel path remains. Otherwise report
+     Inspect the current diff for one authoritative path, run the exact proof
+     once, and run the exact wrong-shortcut check once. Return pass only if the
+     proof passes, the wrong shortcut is observably rejected, target/proof/coverage
+     are unchanged, and no superseded or parallel path remains. Otherwise report
      drift with candidateDisposition="invalidate". externalSideEffects=true
      only when an external effect remains irreversible, cannot be safely
      reverted by the Agent, or needs external authority; reversible external
@@ -1702,9 +1861,11 @@ ${planText}`,
      COVERAGE LIMIT: ${proofDef.coverageLimit}
      REAL ENTRY POINT: ${proofDef.realEntryPoint}
      WRONG SHORTCUT THE PROOF MUST REJECT: ${proofDef.wrongShortcut}
+     EXACT WRONG-SHORTCUT CHECK: ${proofDef.wrongShortcutCheck}
      EXPECTED GREEN: ${proofDef.expectedGreen || 'Proof passes after implementation.'}
      RED CHECK OUTPUT: ${redCheck.actualOutput || 'not available'}
      CANDIDATE STRATEGY: ${proofDef.candidateStrategy}
+     IMPLEMENTATION DISPOSITION: ${JSON.stringify(implementationDisposition)}
      EXACT EDIT PATHS: ${candidatePaths.join(', ')}
      STOP CONDITIONS: ${(context.stopConditions || []).join('; ')}
      ${context.groundingRequired ? `GROUNDING TRANSACTION: ${groundingSliceId} is machine-bound. Read grounding-slice-plan.json and edit only its mode=edit paths. Before resuming after any interruption, run steadyspec grounding check --change ${activeIdentity.activeRoot} --phase apply --json and stop on non-zero.` : ''}
@@ -1744,8 +1905,9 @@ ${planText}`,
          irreversible risk truly requires that owner; ordinary implementation,
          proof, and repository failures are Agent-owned.
 
-     After implementing, run the exact bound proof command once. If GREEN:
-     report pass. If still RED: stop changing code and report fail with
+     After implementing, run the exact bound proof command once and the exact
+     wrong-shortcut check once. Report pass only when the proof is GREEN and the
+     shortcut is observably rejected. Otherwise stop changing code and report fail with
      candidateDisposition="local-repair" only for a local defect that preserves
      owner, data model, interface, compatibility premise, target, and proof and
      adds no persistent or parallel path. Otherwise report drift and
@@ -1772,6 +1934,8 @@ ${planText}`,
       externalSideEffectDetail: 'none observed',
       recoveryOwner: 'agent',
       freshCandidateStrategy: 'Re-read the real entry point and rebuild from the restored baseline without reusing the unobserved attempt.',
+      wrongShortcutRejected: false,
+      wrongShortcutObservation: 'Implementation attempt could not be observed.',
     }
   }
 
@@ -1780,12 +1944,14 @@ ${planText}`,
   if (!resumedCommittedCandidate && !impl.driftDetected && !impl.reSliceNeeded && impl.proofResult === 'fail' && impl.candidateDisposition === 'local-repair') {
     log(`Slice ${slice.index}: one local repair allowed; a second failure invalidates the candidate.`)
     impl = await agent(
-      `Make exactly one local repair to the current slice candidate, then run the exact bound proof once.
+      `Make exactly one local repair to the current slice candidate, then run the exact bound proof and wrong-shortcut check once each.
 
        BOUND TARGET: ${context.delegationBoundary.authorizedOutcome}
        HARD CONSTRAINTS: ${(context.delegationBoundary.hardConstraints || []).join('; ') || 'None recorded'}
        SLICE BEHAVIOR: ${slice.behavior}
        EXACT PROOF COMMAND: ${proofDef.proofCommand}
+       EXACT WRONG-SHORTCUT CHECK: ${proofDef.wrongShortcutCheck}
+       IMPLEMENTATION DISPOSITION: ${JSON.stringify(implementationDisposition)}
        FIRST ATTEMPT FAILURE: ${impl.outputSummary || 'No summary recorded.'}
 
        A local repair may correct a typo, branch condition, or equally local
@@ -1795,7 +1961,8 @@ ${planText}`,
        document, or persistent state is introduced. Do not edit proposal or
        redefine proof. If those conditions do not hold, make no further edits
        and return driftDetected=true, candidateDisposition="invalidate".
-       This is the only repair attempt. If the proof still fails, stop and
+       This is the only repair attempt. If the proof still fails or the wrong
+       shortcut is accepted, stop and
        return candidateDisposition="invalidate". Report external side effects,
        recovery ownership, and a directionally distinct freshCandidateStrategy;
        ordinary repository/proof failures remain Agent-owned.`,
@@ -1815,6 +1982,8 @@ ${planText}`,
         externalSideEffectDetail: 'none observed',
         recoveryOwner: 'agent',
         freshCandidateStrategy: 'Restore, re-read the failing branch from its owner, and rebuild the slice without the failed local repair.',
+        wrongShortcutRejected: false,
+        wrongShortcutObservation: 'Local repair could not be observed.',
       }
     }
   }
@@ -1824,6 +1993,8 @@ ${planText}`,
     || impl.reSliceNeeded === true
     || impl.candidateDisposition === 'invalidate'
     || (impl.proofCommand && impl.proofCommand !== proofDef.proofCommand)
+    || impl.wrongShortcutRejected !== true
+    || unobservedWrongShortcutValue(impl.wrongShortcutObservation)
 
   if (candidateInvalid) {
     committedCandidateSlices.delete(groundingSliceId)
@@ -1866,26 +2037,31 @@ ${planText}`,
   // Step 4: CLEAN — completion is a coherent end state, not merely GREEN.
   if (!candidateInvalid && !resumedCommittedCandidate) {
     const cleanResult = await agent(
-      `CLEAN the current slice candidate, then run the exact bound proof again.
+      `CLEAN the current slice candidate, then run the exact bound proof and wrong-shortcut check again.
 
        BOUND TARGET: ${context.delegationBoundary.authorizedOutcome}
        HARD CONSTRAINTS: ${(context.delegationBoundary.hardConstraints || []).join('; ') || 'None recorded'}
        SLICE BEHAVIOR: ${slice.behavior}
        EXACT PROOF COMMAND: ${proofDef.proofCommand}
+       EXACT WRONG-SHORTCUT CHECK: ${proofDef.wrongShortcutCheck}
        COVERAGE LIMIT: ${proofDef.coverageLimit}
        REAL ENTRY POINT: ${proofDef.realEntryPoint}
+       IMPLEMENTATION DISPOSITION: ${JSON.stringify(implementationDisposition)}
 
        Inspect the actual slice diff. Delete superseded code, duplicate helpers,
        abandoned branches, adapters/fallbacks added only to preserve a rejected
        attempt, speculative compatibility, and unplanned tests, checkpoints,
        hashes, validators, documents, or persistent state. Leave exactly one
-       authoritative path. Do not create a new abstraction to perform cleanup.
-       Do not change proposal, target, proof command, expected result, or
-       coverage claim. Re-run the exact proof after cleanup.
+       authoritative path. For replace, remove every declared superseded path;
+       for reuse/repair/extend, do not leave a parallel provider; for new, do
+       not silently preserve a discovered equivalent provider. Do not create a
+       new abstraction to perform cleanup. Do not change proposal, target,
+       proof command, wrong-shortcut check, expected result, or coverage claim.
+       Re-run the exact proof and wrong-shortcut check after cleanup.
 
        clean=true only when target and proof are unchanged, one authoritative
        path remains, no unplanned persistent concept remains, and the exact
-       proof passes. Empty removed[] is valid when inspection finds nothing to
+       proof passes and the wrong shortcut is observably rejected. Empty removed[] is valid when inspection finds nothing to
        delete. Any blocker invalidates the candidate; do not patch around it.`,
       { label: `slice-${slice.index}-clean`, phase: 'Slice', schema: SLICE_CLEAN_SCHEMA },
     )
@@ -1897,6 +2073,8 @@ ${planText}`,
       && cleanResult.noUnplannedPersistentConcepts === true
       && cleanResult.proofCommand === proofDef.proofCommand
       && cleanResult.proofResult === 'pass'
+      && cleanResult.wrongShortcutRejected === true
+      && !unobservedWrongShortcutValue(cleanResult.wrongShortcutObservation)
     if (!cleanPassed) {
       const reason = cleanResult?.blockers?.join('; ')
         || cleanResult?.outputSummary
@@ -1920,6 +2098,8 @@ ${planText}`,
         : ' No superseded surface remained.'
       impl.outputSummary = `${impl.outputSummary || 'Bound proof passed.'} CLEAN passed.${removed}`
       impl.candidateDisposition = 'clean'
+      impl.wrongShortcutRejected = true
+      impl.wrongShortcutObservation = cleanResult.wrongShortcutObservation
       log(`Slice ${slice.index}: CLEAN passed; one authoritative path remains.`)
     }
   }
@@ -1961,6 +2141,9 @@ ${planText}`,
     fallback: impl.fallback || '',
     acceptedDebt: impl.acceptedDebt || '',
     linkedDecisionIds: impl.linkedDecisionIds || [],
+    realEntryPoint: proofDef.realEntryPoint,
+    wrongShortcutRejection: `${proofDef.wrongShortcut}; check: ${proofDef.wrongShortcutCheck}; observed: ${impl.wrongShortcutObservation || 'not observed'}`,
+    implementationDisposition,
     reSliceNeeded: impl.reSliceNeeded || false,
     driftDetected: impl.driftDetected || false,
   })
@@ -2110,6 +2293,8 @@ ${planText}`,
 // slices are complete and there are no pending slices.
 const completedSlices = context.slices.filter(s => s.status === 'complete')
 const shouldVerify = args.mode === 'verify' || (pendingSlices.length === 0 && completedSlices.length > 0)
+const verificationEvidenceEntries = []
+const verificationFailures = []
 
 if (shouldVerify && completedSlices.length > 0) {
   phase('Verify')
@@ -2121,22 +2306,27 @@ if (shouldVerify && completedSlices.length > 0) {
   for (const slice of completedSlices) {
     log(`--- Verify Slice ${slice.index}: ${slice.behavior} ---`)
 
-    const proofCommand = slice.proofSignal || null
+    const existingEvidence = priorEvidenceView.slices.find(entry => String(entry.sliceIndex) === String(slice.index)) || null
+    const proofCommand = existingEvidence?.proofCommand || slice.proofSignal || null
 
     const verifyResult = await agent(
       `Verify that slice ${slice.index} ("${slice.behavior}") still passes.
 
        CHANGE INTENT: ${context.intent}
-       ORIGINAL PROOF SIGNAL: ${proofCommand || 'not recorded — will need to infer from evidence'}
+       ORIGINAL PROOF SIGNAL: ${proofCommand || 'not recorded'}
+       RECORDED REAL ENTRY POINT: ${existingEvidence?.realEntryPoint || 'not recorded'}
+       RECORDED WRONG-SHORTCUT REJECTION: ${existingEvidence?.wrongShortcutRejection || 'not recorded'}
        SLICE STATUS: ${slice.status}
        ${slice.proofResult ? `ORIGINAL RESULT: ${slice.proofResult}` : ''}
 
        TASK:
-       1. If a proof command is recorded, re-run it.
-       2. If no proof command is recorded, infer a reasonable check from the slice behavior
-          and the evidence requirements: ${(context.evidenceRequired || []).join('; ')}
-       3. Report whether the slice still passes, has regressed, or cannot be verified.
-       4. Do NOT make any code changes — this is verification only.`,
+       1. Re-run the exact recorded proof command. If it is missing, return unable-to-verify; do not invent a replacement and call it continuity.
+       2. Inspect and name the real product entry point exercised by that proof.
+       3. Name one plausible wrong shortcut, define an exact negative-control
+          command or steps, run it, and record the observed rejection.
+       4. Return still-passing only when the proof passes through the real entry
+          point and the wrong shortcut is observably rejected.
+       5. Do NOT make any code or evidence changes — this is verification only.`,
       { label: `verify-slice-${slice.index}`, phase: 'Verify', schema: {
         type: 'object',
         properties: {
@@ -2146,16 +2336,35 @@ if (shouldVerify && completedSlices.length > 0) {
           verificationResult: { type: 'string', enum: ['still-passing', 'regression', 'unable-to-verify'] },
           outputSummary: { type: 'string' },
           notes: { type: 'string' },
+          realEntryPoint: { type: 'string' },
+          wrongShortcut: { type: 'string' },
+          wrongShortcutCheck: { type: 'string' },
+          wrongShortcutRejected: { type: 'boolean' },
+          wrongShortcutObservation: { type: 'string' },
         },
-        required: ['sliceIndex', 'verificationResult'],
+        required: ['sliceIndex', 'verificationResult', 'proofCommand', 'realEntryPoint', 'wrongShortcut', 'wrongShortcutCheck', 'wrongShortcutRejected', 'wrongShortcutObservation'],
       }}
     )
 
     if (verifyResult) {
-      verifyResults.push(verifyResult)
-      log(`  Verify result: ${verifyResult.verificationResult}`)
+      const verificationErrors = technicalVerificationErrors(verifyResult, slice.index, proofCommand)
+      const exactPassingVerification = verifyResult.verificationResult === 'still-passing'
+        && verifyResult.wrongShortcutRejected === true && existingEvidence && verificationErrors.length === 0
+      verifyResults.push({ ...verifyResult, validationErrors: verificationErrors })
+      if (exactPassingVerification) {
+        const needsTechnicalUpgrade = TECHNICAL_EVIDENCE_FIELDS.some((field) => String(existingEvidence[field] || '').includes('evidence-migration-unavailable'))
+        if (needsTechnicalUpgrade) verificationEvidenceEntries.push({
+          ...existingEvidence,
+          realEntryPoint: verifyResult.realEntryPoint,
+          wrongShortcutRejection: `${verifyResult.wrongShortcut}; check: ${verifyResult.wrongShortcutCheck}; observed: ${verifyResult.wrongShortcutObservation}`,
+        })
+      } else {
+        verificationFailures.push({ sliceIndex: slice.index, proofResult: verifyResult.verificationResult === 'regression' ? 'drift' : 'blocked' })
+      }
+      log(`  Verify result: ${verifyResult.verificationResult}${verificationErrors.length ? ` (${verificationErrors.join(', ')})` : ''}`)
     } else {
       verifyResults.push({ sliceIndex: slice.index, verificationResult: 'unable-to-verify', notes: 'Verification agent failed' })
+      verificationFailures.push({ sliceIndex: slice.index, proofResult: 'blocked' })
     }
   }
 
@@ -2174,7 +2383,7 @@ phase('Evidence')
 
 // Compose evidence entries for all completed slices in this invocation
 const newEvidenceEntries = sliceResults.filter(s => EVIDENCE_RESULT_VALUES.includes(s.proofResult))
-const evidenceEntries = newEvidenceEntries.map(s => ({
+const evidenceEntries = [...newEvidenceEntries.map(s => ({
   sliceIndex: s.sliceIndex,
   behavior: s.behavior,
   proofCommand: s.proofCommand || s.proofSignal || 'evidence-migration-unavailable',
@@ -2184,7 +2393,9 @@ const evidenceEntries = newEvidenceEntries.map(s => ({
   fallback: s.fallback || 'None',
   acceptedDebt: s.acceptedDebt || 'None',
   linkedDecisionIds: (s.linkedDecisionIds || []).join(', ') || 'None',
-}))
+  realEntryPoint: s.realEntryPoint || 'evidence-migration-unavailable',
+  wrongShortcutRejection: s.wrongShortcutRejection || 'evidence-migration-unavailable',
+})), ...verificationEvidenceEntries]
 const evidenceFormatValidated = evidenceEntries.every(validateEvidenceEntry)
 const evidenceMerge = mergeEvidenceDocument(
   priorEvidenceView,
@@ -2338,27 +2549,12 @@ ${evidenceMd.evidenceMd}`,
 }
 if (evidenceMd && !evidenceMd.changed) log('evidence.md already matches the canonical merged record; no write performed')
 
-const candidateFinalizations = []
-if (!continuation) {
-  for (const candidateSliceId of committedCandidateSlices) {
-    const finalized = await runCandidateTransaction('finalize', activeIdentity.activeRoot, 'Evidence', candidateSliceId)
-    candidateFinalizations.push({ sliceId: candidateSliceId, ok: finalized.ok, report: finalized.report })
-    if (!finalized.ok) {
-      return {
-        error: 'candidate-finalize-failed', status: 'agent-recovery-required', attentionRequired: false, continuationOwner: 'agent',
-        changeId, sliceId: candidateSliceId, candidateErrors: finalized.errors, candidateReport: finalized.report,
-        recommendedNext: 'AUTO-CONTINUE: finalize the already accepted Candidate runtime snapshot; do not repeat implementation or ask the user.',
-      }
-    }
-  }
-}
-
 // ─── PHASE: Report ───
 phase('Report')
 
 const completedThisRun = sliceResults.filter(s => s.proofResult === 'pass').length
 const applyRouting = applyEvidenceRouting(
-  sliceResults,
+  [...sliceResults, ...verificationFailures],
   pendingSlices.length,
   sliceResults.length,
   docsCheck?.status,
@@ -2386,7 +2582,7 @@ return {
   attentionRequired: continuation?.attentionRequired === true,
   continuationOwner: continuation?.continuationOwner || 'agent',
   candidateRecovery: continuation?.candidateRecovery || null,
-  candidateFinalizations,
+  retainedCandidateSlices: [...committedCandidateSlices],
   changeId,
   substrateLocation: context.proposalPath?.replace(/\/proposal\.md$/, '') || changeId,
   slicesCompletedThisInvocation: completedThisRun,

@@ -74,11 +74,18 @@ workspace deltas.
 
 For each unfinished slice (in order):
 
-1. **Slice setup.** State: what behavior this slice must prove, what the proof signal will be (test / command / fixture / manual check), the coverage limit (what the proof does NOT prove), exact implementation files, which ledger decision(s) this proof supports, and which evidence-contract claim it supports if the capability lane exists. Follow the already selected mode; do not ask again in sticky `auto`.
+1. **Slice setup.** Inspect the existing owner/provider/seam and classify the
+   implementation as `reuse|repair|extend|replace|new`. Name the existing path;
+   `new` and `replace` require a source-backed reason why reuse/repair is
+   insufficient, and `replace` names every superseded path to remove. Then
+   state the behavior, proof, coverage limit, exact edit files, real product
+   entry point, plausible wrong shortcut plus its negative-control check, and
+   linked decisions. Follow the selected mode; do not ask again in `auto`.
 2. **Define and bind the slice before any code change.** Write the proof signal,
    coverage limit, allowed edit/observe paths with grounding basis IDs, expected
-   owner/dependency treatment, and only applicable novelty or compatibility
-   deltas to the fixed `grounding-slice-plan.json` carrier. Run
+   owner/dependency treatment, the source-bound implementation disposition,
+   and only applicable novelty or compatibility deltas to the fixed schema-v2
+   `grounding-slice-plan.json` carrier. Run
    `steadyspec grounding slice-start --change <repo-relative-change-path> --slice <slice-id> --json`.
    Non-zero blocks the edit. The situation also calls for the
    `steadyspec-apply` primitive; its proof discipline remains mandatory.
@@ -88,7 +95,9 @@ For each unfinished slice (in order):
    authorize the edit; proof and Grounding remain the authority.
 3. **Run the proof signal.** RED state. Do not refactor here.
 4. **Implement the smallest coherent end state that can move the proof signal to GREEN.** Make one candidate attempt, keep it review-sized and inside the bound paths, and do not alter target, proof, or coverage to accommodate it. During a resume, run `steadyspec grounding check --change <repo-relative-change-path> --phase apply --json`; planned post-checkpoint deltas remain candidates, while an outside path or tamper fails closed.
-5. **Re-run the proof signal.**
+5. **Re-run the proof signal and the bound wrong-shortcut check.** PASS requires
+   the real entry point to work and the plausible shortcut to be observably
+   rejected.
    - PASS because implementation is complete: continue to step 6.
    - FAIL from a local defect that preserves owner, model, interface,
      compatibility premise, target, and proof and adds no persistent concept:
@@ -101,11 +110,13 @@ For each unfinished slice (in order):
 6. **CLEAN the slice.** Inspect the actual diff. Delete superseded code,
    abandoned branches, duplicate helpers, speculative compatibility, and
    unplanned tests/checkpoints/hashes/validators/docs or persistent state.
-   Do not create a cleanup abstraction. Rerun the exact bound proof. Any
-   remaining parallel path, target/proof change, or failed proof invalidates
-   the candidate.
+   Do not create a cleanup abstraction. For `replace`, delete every declared
+   superseded path; for reuse/repair/extend, leave no parallel provider. Rerun
+   the exact proof and wrong-shortcut check. Any remaining parallel path,
+   target/proof change, accepted shortcut, or failed proof invalidates the candidate.
 7. **Update responsibility records.** If implementation confirmed, superseded, or changed a decision, update the ledger entry status and basis. If the slice creates a new meaningful decision, add a ledger entry before moving on.
-8. **Record proof and grounding reconciliation.** Write the ordinary proof fields
+8. **Record proof and grounding reconciliation.** Write the ordinary proof
+   fields plus `Real Entry Point` and the observed `Wrong Shortcut Rejection`,
    plus one `## Grounding Reconciliation` row for every actual changed/new path:
    planned basis, owner/dependency delta, compatibility delta, parallel
    truth/path result, and `reconciled` or `re-ground-required`. Then run
@@ -116,6 +127,10 @@ For each unfinished slice (in order):
 9. **Run docs structural check when applicable.** If the substrate is docs mode and `steadyspec check` is available, run `steadyspec check <change-id-or-path> --phase apply --substrate docs` only after grounding reconciliation succeeds. If it fails, keep the slice from being reported as cleanly complete until the structural error is fixed or explicitly recorded as blocked.
 10. **Refresh attention report when needed.** If a decision becomes high-risk, user-owned, or shared, move it to must-read / needs-glance in the report.
 11. **Mark this slice complete only when CLEAN and evidence match the required level for the change's chosen governance.** Fallback is residual risk, not full proof.
+
+Commit the Candidate transaction after CLEAN, but do not finalize it in apply.
+The committed snapshot remains the exact rollback boundary through verify and
+is cleaned only after terminal archive.
 
 ## Drift handling
 
@@ -140,6 +155,12 @@ An in-place repair is local only when it preserves responsibility owner, data
 model, interface, compatibility premise, target, and proof and adds no new
 persistent concept or parallel path. It gets one attempt. A second correction
 invalidates the candidate even if every individual patch looks reasonable.
+
+If the human later rejects the implemented direction, run `steadyspec candidate
+restore-change --change <repo-relative-change-path> --reason <rejection> --json`
+before re-propose. Replace stale current-state proposal/evidence text instead of
+appending a correction beneath it. A changed proposal/Grounding binding may then
+prepare from the restored original baseline; do not patch the rejected code.
 
 ### Re-slice events
 

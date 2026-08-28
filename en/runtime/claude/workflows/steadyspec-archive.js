@@ -125,13 +125,14 @@ const ARCHIVE_TRUST_CHECKPOINT_SCHEMA = {
     groundingMatch: { type: 'string', enum: ['pass', 'gap', 'blocked', 'missing'] },
     delegationReview: { type: 'string', enum: ['pass', 'misclassified', 'blocked', 'missing'] },
     evidenceCredibility: { type: 'string', enum: ['pass', 'gap', 'blocked', 'missing'] },
+    technicalAssurance: { type: 'string', enum: ['pass', 'gap', 'blocked', 'missing'] },
     riskRoutingReview: { type: 'string', enum: ['pass', 'misclassified', 'blocked', 'missing'] },
     debtFallbackVisibility: { type: 'string', enum: ['pass', 'gap', 'blocked', 'missing'] },
     recommendedNext: { type: 'string', enum: ['continue', 'archive', 'handoff', 're-open-intent', 'stop', 'missing'] },
     sourcePath: { type: 'string' },
     groundingOutcome: GROUNDING_OUTCOME_SCHEMA,
   },
-  required: ['present', 'intentMatch', 'groundingMatch', 'delegationReview', 'evidenceCredibility', 'riskRoutingReview', 'debtFallbackVisibility', 'recommendedNext', 'sourcePath'],
+  required: ['present', 'intentMatch', 'groundingMatch', 'delegationReview', 'evidenceCredibility', 'technicalAssurance', 'riskRoutingReview', 'debtFallbackVisibility', 'recommendedNext', 'sourcePath'],
 }
 
 function archiveGroundingTrustErrors(trustCheckpoint) {
@@ -328,6 +329,7 @@ function archiveDelegationGate(boundary, trustCheckpoint) {
     "intent-match": trust.intentMatch,
     "delegation-review": trust.delegationReview,
     "evidence-credibility": trust.evidenceCredibility,
+    "technical-assurance": trust.technicalAssurance,
     "risk-routing-review": trust.riskRoutingReview,
     "debt-fallback-visibility": trust.debtFallbackVisibility,
   })) if (value !== "pass") trustErrors.push(`${field}-${value || "missing"}`)
@@ -371,6 +373,25 @@ async function runDelegationArtifactCheck(changeRoot, artifactPhase, workflowPha
   if (['verify', 'archive'].includes(artifactPhase) && (!report?.trustGates || typeof report.trustGates !== 'object' || !/^sha256:[a-f0-9]{64}$/.test(report?.trustSha256 || ''))) errors.push('delegation-check-trust-readback-invalid')
   if (!/^sha256:[a-f0-9]{64}$/.test(report?.artifactFingerprint || '')) errors.push('delegation-check-fingerprint-invalid')
   return { ok: errors.length === 0, errors, report, observationBoundary: 'model-independent-process-readback-observed-by-agent-not-host-attestation' }
+}
+
+async function finalizeCandidatesForChange(changeRoot, workflowPhase) {
+  const argv = ['steadyspec', 'candidate', 'finalize-change', '--change', changeRoot, '--json']
+  const expectedChangePath = String(changeRoot || '').replace(/\\/g, '/').replace(/^\.\//, '')
+  const observation = await agent(
+    `Execute exactly one SteadySpec Candidate cleanup command without a shell. The active change may already have moved to archive; this command may remove only its committed/restored recovery snapshots under .steadyspec/runtime.\n\nEXACT ARGV JSON:\n${JSON.stringify(argv)}\n\nDo not run any other command. Return exact argv, exit code, stdout, stderr, and extraCommands=true if anything else ran.`,
+    { label: 'candidate-finalize-change', phase: workflowPhase, schema: DELEGATION_CHECK_OBSERVATION_SCHEMA },
+  )
+  const errors = []
+  if (!observation || JSON.stringify(observation.executedArgv) !== JSON.stringify(argv)) errors.push('candidate-finalize-command-argv-mismatch')
+  if (observation?.extraCommands !== false) errors.push('candidate-finalize-command-extra-command')
+  if (String(observation?.stderr || '').trim()) errors.push('candidate-finalize-command-stderr-not-empty')
+  let report = null
+  try { report = JSON.parse(observation?.stdout || '') } catch (error) { errors.push('candidate-finalize-command-json-invalid') }
+  if (observation?.exitCode !== 0 || report?.ok !== true) errors.push('candidate-finalize-change-not-ready')
+  if (report?.changePath !== expectedChangePath) errors.push('candidate-finalize-change-identity-mismatch')
+  if (typeof report?.attentionRequired !== 'boolean' || !Array.isArray(report?.errors)) errors.push('candidate-finalize-change-report-shape-invalid')
+  return { ok: errors.length === 0, errors, report, observationBoundary: 'exact-process-observation-by-agent-not-host-attestation' }
 }
 // END DELEGATION ARTIFACT CHECK
 
@@ -1416,12 +1437,25 @@ if (args.transactionAction) {
     && post.delegationCheckPassed === true
     && /^sha256:[a-f0-9]{64}$/.test(post.targetManifestHash || '')
     && /^sha256:[a-f0-9]{64}$/.test(post.archiveSha256 || '')
-  return archived ? {
-    changeId, status: 'archived', filesystemState: 'archived', transaction,
-    observationBoundary: observed.observationBoundary,
-    authorityBoundary: 'filesystem archived only; not human acceptance, truth, merge, release, or identity attestation',
-    recommendedNext: 'A human remains responsible for auditing the final result and separately deciding merge/publication.',
-  } : {
+  if (archived) {
+    const candidateCleanup = await finalizeCandidatesForChange(expectedResumeRoot, 'Gather')
+    if (!candidateCleanup.ok) {
+      return {
+        error: 'archive-candidate-cleanup-required', status: 'archived-candidate-cleanup-required', filesystemState: 'archived',
+        attentionRequired: false, continuationOwner: 'agent', changeId, transaction, candidateCleanup,
+        observationBoundary: observed.observationBoundary,
+        authorityBoundary: 'filesystem archived; Candidate cleanup is mechanical and does not change archive authority',
+        recommendedNext: 'AUTO-CONTINUE: repair only the committed/restored Candidate cleanup and rerun finalize-change; do not repeat archive or ask the user to review code.',
+      }
+    }
+    return {
+      changeId, status: 'archived', filesystemState: 'archived', transaction, candidateCleanup,
+      observationBoundary: observed.observationBoundary,
+      authorityBoundary: 'filesystem archived only; not human acceptance, truth, merge, release, or identity attestation',
+      recommendedNext: 'A human remains responsible for auditing the final result and separately deciding merge/publication.',
+    }
+  }
+  return {
     error: 'archive-transaction-commit-not-terminal', status: transaction.status, changeId, transaction,
     observationBoundary: observed.observationBoundary,
     recommendedNext: 'Stop. Inspect status/journal and retry only the exact decisionId when the helper permits it; do not claim archived.',
@@ -1459,7 +1493,7 @@ const context = await agent(
       enforces that resolution deterministically.
    3. Read trust-checkpoint.md. Return present=true only when it was actually
       read, and extract Change, Intent Match, Grounding Match, Delegation Review,
-      Evidence Credibility, Risk Routing Review, Debt/Fallback Visibility, and
+      Evidence Credibility, Technical Assurance, Risk Routing Review, Debt/Fallback Visibility, and
       Recommended Next exactly. Also extract the exact ## Grounding Outcome
       values: repository-fact question count, repository-fact rescue count,
       major structural reset count, outcome evidence, and claim boundary. Do

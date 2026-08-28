@@ -564,7 +564,7 @@ function applyDecisionEvent(state, event) {
     state.nextAction = "external-action-remains-human-owned";
   } else if (value.action === "reject-current") {
     if (state.assuranceState !== "ready-for-human" && !deferredReady) protocolError("E_DECISION_STATE", "reject-current requires ready-for-human or its exact deferred decision", { eventId: event.eventId, sequence: event.sequence });
-    setState(state, { state: "remediation-required", nextAction: "repair-after-human-rejection" });
+    setState(state, { state: "remediation-required", nextAction: "restore-rejected-candidate-before-new-remediation" });
   } else if (value.action === "defer-current") {
     const preTarget = state.assuranceState === "target-required"
       && Object.values(bindings).every((binding) => binding === null);
@@ -610,6 +610,13 @@ function applyEvent(state, event) {
   if (event.type === "candidate-bound") {
     const value = event.payload.candidate;
     assertBinding(value.targetFingerprint, state.targetFingerprint, "E_CANDIDATE_TARGET_BINDING", "candidate targetFingerprint", event);
+    const rejectedCurrentCandidate = state.decisions.some((decision) => decision.current
+      && decision.action === "reject-current"
+      && decision.bindings?.candidateFingerprint === state.candidateFingerprint);
+    if (rejectedCurrentCandidate && state.candidate
+        && canonicalJson(value.artifacts) === canonicalJson(state.candidate.artifacts)) {
+      protocolError("E_REJECTED_CANDIDATE", "rejected candidate artifacts must change before the candidate can be rebound", { eventId: event.eventId, sequence: event.sequence });
+    }
     const observed = fingerprint("candidate", value);
     if (observed === state.candidateFingerprint) return;
     const staleActive = markInvocationStale(state, event);
@@ -629,6 +636,12 @@ function applyEvent(state, event) {
   if (!state.candidate) protocolError("E_CANDIDATE_REQUIRED", "candidate must be bound first", { eventId: event.eventId, sequence: event.sequence });
   if (event.type === "evidence-recorded") {
     const value = event.payload.evidence;
+    const rejectedCurrentCandidate = state.decisions.some((decision) => decision.current
+      && decision.action === "reject-current"
+      && decision.bindings?.candidateFingerprint === state.candidateFingerprint);
+    if (rejectedCurrentCandidate) {
+      protocolError("E_REJECTED_CANDIDATE", "rejected candidate must be replaced before new evidence can be recorded", { eventId: event.eventId, sequence: event.sequence });
+    }
     assertBinding(value.targetFingerprint, state.targetFingerprint, "E_EVIDENCE_TARGET_BINDING", "evidence targetFingerprint", event);
     assertBinding(value.candidateFingerprint, state.candidateFingerprint, "E_EVIDENCE_CANDIDATE_BINDING", "evidence candidateFingerprint", event);
     const observed = fingerprint("evidence", value);

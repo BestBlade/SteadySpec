@@ -17,17 +17,21 @@ const {
 } = require("./candidate-recovery");
 const { workspaceDelta, workspaceObservation } = require("./grounding");
 
-const ACTIONS = new Set(["start", "status", "invalidate", "restore", "commit", "finalize"]);
+const ACTIONS = new Set(["start", "status", "invalidate", "restore", "commit", "finalize", "restore-change", "finalize-change"]);
 
-function containedChange(projectRoot, raw) {
+function containedChange(projectRoot, raw, options = {}) {
+  const mustExist = options.mustExist !== false;
   const portable = String(raw || "").replace(/\\/g, "/").trim();
   if (!portable || path.isAbsolute(portable) || /^[A-Za-z]:/.test(portable)
       || portable.split("/").some((segment) => !segment || segment === "." || segment === "..")) throw new Error("candidate --change must be repository-relative and contained");
   const root = fs.realpathSync(path.resolve(projectRoot));
-  const changeDir = path.resolve(root, ...portable.split("/"));
+  const requestedChangeDir = path.resolve(root, ...portable.split("/"));
+  const changeExists = fs.existsSync(requestedChangeDir);
+  if (mustExist && (!changeExists || !fs.statSync(requestedChangeDir).isDirectory())) throw new Error(`candidate change directory does not exist: ${portable}`);
+  if (changeExists && !fs.statSync(requestedChangeDir).isDirectory()) throw new Error(`candidate change path is not a directory: ${portable}`);
+  const changeDir = changeExists ? fs.realpathSync(requestedChangeDir) : requestedChangeDir;
   const relation = path.relative(root, changeDir);
   if (!relation || relation === ".." || relation.startsWith(`..${path.sep}`) || path.isAbsolute(relation)) throw new Error("candidate change escapes repository");
-  if (!fs.existsSync(changeDir) || !fs.statSync(changeDir).isDirectory()) throw new Error(`candidate change directory does not exist: ${portable}`);
   return { root, changeDir, changePath: relation.replace(/\\/g, "/") };
 }
 
@@ -74,6 +78,23 @@ function loadTransaction(projectRoot, changePath, sliceId) {
   return transaction;
 }
 
+function loadChangeTransactions(projectRoot, changePath) {
+  const activeRoot = path.join(recoveryRoot(projectRoot), "active");
+  if (!fs.existsSync(activeRoot)) return [];
+  const transactions = [];
+  for (const name of fs.readdirSync(activeRoot).filter((entry) => entry.endsWith(".json")).sort()) {
+    const pointer = path.join(activeRoot, name);
+    let reference;
+    try { reference = JSON.parse(fs.readFileSync(pointer, "utf8")); }
+    catch (error) { throw new Error(`candidate recovery pointer is unreadable: ${name}: ${error.message}`); }
+    if (reference.changePath !== changePath) continue;
+    if (!/^[a-f0-9]{32}$/.test(reference.candidateId || "") || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(reference.sliceId || "")) throw new Error(`candidate recovery pointer is invalid: ${name}`);
+    if (name !== `${transactionKey(reference.changePath, reference.sliceId)}.json`) throw new Error(`candidate recovery pointer identity mismatch: ${name}`);
+    transactions.push(loadTransaction(projectRoot, reference.changePath, reference.sliceId));
+  }
+  return transactions;
+}
+
 function removeFinalized(projectRoot, changePath, sliceId, transaction) {
   if (!transaction || transaction.status !== "restored") return;
   const directory = snapshotDirectory(projectRoot, transaction.candidateId);
@@ -110,10 +131,13 @@ function startCandidate(context, paths) {
     throw new Error("candidate recovery paths cannot include the active change control plane");
   }
   const snapshot = captureCandidateBaseline(context.root, { changePath: context.changePath, sliceId: context.sliceId }, paths);
+  const ordinal = loadChangeTransactions(context.root, context.changePath)
+    .reduce((maximum, transaction) => Math.max(maximum, Number.isInteger(transaction.ordinal) ? transaction.ordinal : 0), 0) + 1;
   const now = new Date().toISOString();
   const transaction = {
     schemaVersion: 1,
     candidateId: snapshot.candidateId,
+    ordinal,
     changePath: context.changePath,
     sliceId: context.sliceId,
     status: "active",
@@ -235,9 +259,90 @@ function finalizeCandidate(context) {
   return { ok: true, ...reportBase(transaction), status: "finalized", action: "continue", finalizedCandidateId: transaction.candidateId };
 }
 
+function restoreChange(context, reason) {
+  const transactions = loadChangeTransactions(context.root, context.changePath)
+    .sort((left, right) => (Number(right.ordinal || 0) - Number(left.ordinal || 0))
+      || String(right.createdAt || "").localeCompare(String(left.createdAt || ""))
+      || String(right.candidateId || "").localeCompare(String(left.candidateId || "")));
+  if (transactions.length === 0) {
+    return {
+      ok: false,
+      schemaVersion: 1,
+      changePath: context.changePath,
+      status: "absent",
+      attentionRequired: true,
+      recoveryOwner: "human-or-forensics",
+      action: "establish-safe-baseline",
+      candidates: [],
+      paths: [],
+      errors: ["no Candidate recovery snapshot exists; rejected workspace bytes cannot be distinguished safely"],
+    };
+  }
+  const candidates = [];
+  for (const transaction of transactions) {
+    const sliceContext = { ...context, sliceId: transaction.sliceId };
+    if (new Set(["active", "committed"]).has(transaction.status)) {
+      const invalidated = invalidateCandidate(sliceContext, reason);
+      candidates.push({ sliceId: transaction.sliceId, phase: "invalidate", ...invalidated });
+      if (!invalidated.ok || invalidated.attentionRequired) return { ok: false, schemaVersion: 1, changePath: context.changePath, status: "recovery-blocked", attentionRequired: true, recoveryOwner: "human-or-forensics", action: invalidated.action, candidates, errors: invalidated.errors || ["candidate recovery crossed its declared boundary"] };
+    }
+    const current = loadTransaction(context.root, context.changePath, transaction.sliceId);
+    if (current.status === "invalidated") {
+      const restored = restoreCandidate(sliceContext);
+      candidates.push({ sliceId: transaction.sliceId, phase: "restore", ...restored });
+      if (!restored.ok) return { ok: false, schemaVersion: 1, changePath: context.changePath, status: "recovery-blocked", attentionRequired: restored.attentionRequired === true, recoveryOwner: restored.recoveryOwner, action: restored.action, candidates, errors: restored.errors || ["candidate recovery failed"] };
+    } else if (current.status === "restored") {
+      candidates.push({ ok: true, ...reportBase(current), phase: "restore", action: "start-fresh-candidate", alreadyRestored: true });
+    } else {
+      throw new Error(`candidate restore-change cannot resolve ${current.status} state`);
+    }
+  }
+  return {
+    ok: true,
+    schemaVersion: 1,
+    changePath: context.changePath,
+    status: "restored",
+    attentionRequired: false,
+    recoveryOwner: "agent",
+    action: "start-fresh-candidate",
+    candidates,
+    paths: [...new Set(candidates.flatMap((candidate) => candidate.paths || []))].sort(),
+    workspaceRestored: true,
+  };
+}
+
+function finalizeChange(context) {
+  const transactions = loadChangeTransactions(context.root, context.changePath);
+  if (transactions.length === 0) return { ok: true, schemaVersion: 1, changePath: context.changePath, status: "absent", attentionRequired: false, recoveryOwner: "agent", action: "continue", alreadyFinalized: true, candidates: [], paths: [] };
+  const open = transactions.filter((transaction) => !new Set(["committed", "restored"]).has(transaction.status));
+  if (open.length > 0) {
+    return {
+      ok: false,
+      schemaVersion: 1,
+      changePath: context.changePath,
+      status: "open-candidates",
+      attentionRequired: open.some((transaction) => transaction.attentionRequired === true),
+      recoveryOwner: open.some((transaction) => transaction.attentionRequired === true) ? "human-or-forensics" : "agent",
+      action: "resolve-open-candidates",
+      candidates: open.map((transaction) => ({ ...reportBase(transaction), action: transaction.status === "active" ? "invalidate" : "restore" })),
+      errors: ["all candidates must be committed or restored before change cleanup"],
+    };
+  }
+  const candidates = [];
+  for (const transaction of transactions) {
+    const sliceContext = { ...context, sliceId: transaction.sliceId };
+    if (transaction.status === "committed") candidates.push(finalizeCandidate(sliceContext));
+    else if (transaction.status === "restored") {
+      removeFinalized(context.root, context.changePath, transaction.sliceId, transaction);
+      candidates.push({ ok: true, ...reportBase(transaction), status: "finalized", action: "continue", finalizedCandidateId: transaction.candidateId });
+    } else throw new Error(`candidate finalize-change cannot resolve ${transaction.status} state`);
+  }
+  return { ok: true, schemaVersion: 1, changePath: context.changePath, status: "finalized", attentionRequired: false, recoveryOwner: "agent", action: "continue", candidates, paths: [...new Set(candidates.flatMap((candidate) => candidate.paths || []))].sort() };
+}
+
 function parseArgs(argv) {
   const action = argv[0];
-  if (!ACTIONS.has(action)) throw new Error("candidate action must be start, status, invalidate, restore, commit, or finalize");
+  if (!ACTIONS.has(action)) throw new Error("candidate action must be start, status, invalidate, restore, commit, finalize, restore-change, or finalize-change");
   const args = { action, repo: process.cwd(), change: "", slice: "", reason: "", paths: [], json: false };
   for (let index = 1; index < argv.length; index += 1) {
     const value = argv[index];
@@ -252,15 +357,18 @@ function parseArgs(argv) {
     else args.paths.push(next);
     index += 1;
   }
-  if (!args.change || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(args.slice)) throw new Error("candidate requires --change <path> and --slice <id>");
+  const changeWide = new Set(["restore-change", "finalize-change"]).has(action);
+  if (!args.change || (!changeWide && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(args.slice))) throw new Error(changeWide ? "candidate requires --change <path>" : "candidate requires --change <path> and --slice <id>");
+  if (changeWide && args.slice) throw new Error(`candidate ${action} does not accept --slice`);
   if (action === "start" && args.paths.length === 0) throw new Error("candidate start requires at least one --path");
   if (action === "invalidate" && !args.reason.trim()) throw new Error("candidate invalidate requires --reason");
+  if (action === "restore-change" && !args.reason.trim()) throw new Error("candidate restore-change requires --reason");
   return args;
 }
 
 function runCandidateCommand(argv = process.argv.slice(2), options = {}) {
   const args = parseArgs(argv);
-  const located = containedChange(path.resolve(options.projectRoot || args.repo), args.change);
+  const located = containedChange(path.resolve(options.projectRoot || args.repo), args.change, { mustExist: args.action !== "finalize-change" });
   const context = { ...located, sliceId: args.slice };
   let report;
   if (args.action === "start") report = startCandidate(context, args.paths);
@@ -268,6 +376,8 @@ function runCandidateCommand(argv = process.argv.slice(2), options = {}) {
   else if (args.action === "restore") report = restoreCandidate(context);
   else if (args.action === "commit") report = commitCandidate(context);
   else if (args.action === "finalize") report = finalizeCandidate(context);
+  else if (args.action === "restore-change") report = restoreChange(context, args.reason);
+  else if (args.action === "finalize-change") report = finalizeChange(context);
   else {
     const transaction = loadTransaction(context.root, context.changePath, context.sliceId);
     report = transaction ? { ok: true, ...reportBase(transaction), action: transaction.status } : { ok: false, schemaVersion: 1, status: "absent", attentionRequired: false, recoveryOwner: "agent", action: "start", errors: ["candidate transaction does not exist"] };

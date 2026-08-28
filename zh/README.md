@@ -39,10 +39,14 @@ Decisions（已委托决策）分开记录。它应主动质疑薄弱假设与�
 `path.md#markdown-heading-anchor` 记录授权来源；所有 substrate 都可以用
 `steadyspec delegation-check --change <repo-relative-change-path> --phase
 proposal|apply|verify|archive --json` 直接回读目标文件与标题。verify 绑定 trust
-结果，所有 substrate 的 archive 都要求委托边界 ready、五个 trust gate 全部
+结果，所有 substrate 的 archive 都要求委托边界 ready、七个 trust gate 全部
 为 `pass` 且 Recommended Next 为 `archive`。
 归档事务会在 prepare 时绑定 proposal/trust 指纹，并在 commit 与恢复时复核。
 这些只证明结构血缘，不认证当事人，也不证明引用内容足以授权。
+
+其中 Technical Assurance 要求当前通过的每个 slice 都记录真实产品入口，以及
+一个“错误捷径被实际拒绝”的观察结果。技术证据缺口回到 Agent 刷新 proof，
+不转化成要求人通读全部生成代码。
 
 在 `propose` 写入任何工件之前，运行时还会调用只读的
 `steadyspec delegation-path-check`。它把代码推导出的 active root 绑定到真实
@@ -119,7 +123,7 @@ v0.4 增加了两条有边界的能力。第一，docs 模式现在有 SteadySpe
 
 看 [QUICKSTART.md](QUICKSTART.md) 了解安装、五个动词和手动卸载清单。下面是方向性介绍。
 
-`0.9.0` 是 1.0 前的源码发布，**没有发布到 npm registry**。
+`0.9.1` 是 1.0 前的源码发布，**没有发布到 npm registry**。
 不要运行 registry 安装，也不要使用 `npx steadyspec`；同名 registry 包不
 属于本项目支持的分发面。只从官方 GitHub 仓库取得源码，并固定到可信 commit。
 
@@ -131,7 +135,7 @@ git remote get-url origin
 git rev-parse HEAD
 npm test
 npm pack
-npm install --global .\steadyspec-0.9.0.tgz
+npm install --global .\steadyspec-0.9.1.tgz
 
 Set-Location D:\path\to\my-project
 steadyspec init --runtime codex --substrate docs --dry-run
@@ -241,7 +245,7 @@ SteadySpec 采用源码分发。升级时切换到新的可信 tag/commit，重�
 
 ## 稳定性
 
-`0.9.0` 是 1.0 之前的源码发布。RED -> GREEN -> CLEAN、候选失效、
+`0.9.1` 是 1.0 之前的源码发布。RED -> GREEN -> CLEAN、候选失效、
 Grounding v3、Assurance protocol、
 schema、conformance catalog 和参考进程仍是有边界或实验性的表面；1.0 前可以通过新的 `protocolVersion`
 发生不兼容变化，并必须记录在 [CHANGELOG.md](../CHANGELOG.md)。以下规范的

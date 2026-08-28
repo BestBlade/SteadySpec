@@ -45,8 +45,9 @@ For other primitives, subagents are execution aids, not proof. Use them only for
   - review: pass/blocker/debt/doc-sync finding against intent
   - doc-sync: docs changed, or no-op reason
   - trust checkpoint: intent match, Grounding Match, delegation review, evidence
-    credibility, risk routing review, debt/fallback visibility, recommended next
-    action, and the Grounding Outcome cost/correction observations
+    credibility, Technical Assurance, risk routing review, debt/fallback
+    visibility, recommended next action, and the Grounding Outcome
+    cost/correction observations
   - handoff snapshot: current intent, active change path, ledger summary, pending high-risk decisions, proof status, drift, debt/fallback, next safest action
 - If intent changes after evidence or review exists, downstream evidence/review/doc-sync records are stale until refreshed. Do not route past a stale record.
 
@@ -72,7 +73,8 @@ For other primitives, subagents are execution aids, not proof. Use them only for
 - `steadyspec-propose`: write intent and stop conditions; for Level 2-3, prepare
   and bind grounded readiness before proposed means become ready.
 - `steadyspec-apply`: checkpoint, start, implement, prove, and reconcile one
-  grounded slice before the next consequential edit.
+  grounded schema-v2 slice plan, including reuse/repair/extend/replace/new,
+  before the next consequential edit.
 - `steadyspec-verify`: run a trust checkpoint before archive, handoff, or risky
   continuation. For Level 2-3, run exact verify-phase grounding readback and keep
   Grounding Match separate from intent and evidence. Green behavior cannot
@@ -81,7 +83,7 @@ For other primitives, subagents are execution aids, not proof. Use them only for
 - `steadyspec-review-against-intent`: check implementation against intent.
 - `steadyspec-doc-sync`: write implemented truth back to durable records.
 - `steadyspec-archive`: close after truth is durable and every trust gate,
-  including Grounding Match, passes; preserve grounding corrections without
+  including Grounding Match and Technical Assurance, passes; preserve grounding corrections without
   turning packet completeness into delivery value or causal proof.
 
 ## Scale

@@ -49,7 +49,7 @@ SteadySpec 产品更小。普通用户也可以不用协议，只采用五动词
 
 ## v0.9 源码发布分发边界
 
-`0.9.0` 作为 GitHub 源码发布，`package.json` 会阻止误发布到 npm。用户从
+`0.9.1` 作为 GitHub 源码发布，`package.json` 会阻止误发布到 npm。用户从
 可信 commit 构建本地 tarball 后安装。本地验证、CI
 和普通 dogfood 只是有边界的证据。RED -> GREEN -> CLEAN 与候选失效既约束
 apply，也约束任何请求下一次编辑的可选机制：Grounding 可以绑定结构，
@@ -62,6 +62,13 @@ grounding binding。Apply 与 Closure 共用
 仍归 Agent；机器报告用 `attentionRequired` 与 `continuationOwner` 保证 Candidate
 失败不等于 Goal 取消。这是给宿主 Agent 的续跑指令，不代表 SteadySpec 拥有或
 认证宿主 goal 状态。
+
+0.9.1 修正会把已 commit 的快照保留到 verify，只在 archive 终态
+成功后清理；明确否定方向时，可以在重新 propose 前恢复所有 slice。Level 2-3
+切片计划必须绑定 `reuse|repair|extend|replace|new`，其中 `new`/`replace` 要有
+源代码依据。Technical Assurance 还要求真实入口和一个合理错误捷径被实际拒绝
+的观察结果。这些机制减少了向前打补丁和证明表演的机会，但仍不证明语义正确，
+也不证明人的注意力成本已经因果下降。
 
 这种“充分”只成立于已声明路径、单操作者、文件工作区的机制边界。它不回滚
 外部副作用，不认证宿主 goal，不保证 worktree 隔离或语义正确，也没有证明代码

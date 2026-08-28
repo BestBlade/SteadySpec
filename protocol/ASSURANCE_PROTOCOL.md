@@ -145,7 +145,7 @@ decision record alone as proof of human review or approval.
 | `evidence-required` | Required evidence is missing or not run. | Record evidence. |
 | `assessment-required` | Required evidence passes; no current assessment. | Start assessment. |
 | `assessment-running` | One exact invocation is live. | Complete or explicitly resolve it. |
-| `remediation-required` | Current evidence/assessment contains a repairable failure. | Repair and rebind. |
+| `remediation-required` | Current evidence/assessment contains a failure. | Restore or replace the rejected candidate, then rebind. |
 | `ready-for-human` | Exact supplied bindings meet protocol readiness. | Human trust checkpoint. |
 | `needs-human` | Unknown, decision, or stale-active invocation needs human attention. | Record an exact decision. |
 | `blocked` | Current evidence/assessment reports an environmental or dependency block. | Resolve block. |
@@ -203,8 +203,10 @@ new invocation ID. The old invocation remains historical.
 
 After abandonment, only exact event replay is valid.
 
-`reject-current` enters `remediation-required`; a new assessment requires a
-changed candidate or evidence binding. `defer-current` is valid only for
+`reject-current` enters `remediation-required`; the rejected Candidate must be
+restored or replaced and then bound with a materially different artifact binding
+and Candidate fingerprint before new evidence can be recorded. Changing only the
+Candidate ID or evidence is invalid. `defer-current` is valid only for
 `ready-for-human` or an all-null pre-target lineage. It enters `needs-human` and
 may later be superseded by `accept-current`, `reject-current`, or `abandon` on
 the same exact ready assessment, or by a first target binding in the pre-target
@@ -216,7 +218,7 @@ Decision action preconditions are deterministic:
 |---|---|---|
 | `authorize-assessment-retry` | `invocationId` exactly names the live or stale-active invocation | Preserve the old invocation as retry-authorized, clear it, and derive the next required state from current bindings. |
 | `accept-current` | Current or exactly deferred assessment is ready; `invocationId` is null | Preserve `ready-for-human`; record that external action remains human-owned. |
-| `reject-current` | Current or exactly deferred assessment is ready; `invocationId` is null | Enter `remediation-required`; unchanged bindings cannot be reassessed. |
+| `reject-current` | Current or exactly deferred assessment is ready; `invocationId` is null | Enter `remediation-required`; require materially different Candidate artifacts and fingerprint before accepting new evidence. |
 | `defer-current` | Current state is ready, or target/bindings are all null; `invocationId` is null | Enter `needs-human` without granting retry authority. |
 | `abandon` | If an invocation is active, `invocationId` exactly names it; otherwise it is null | Preserve an active invocation as abandoned and close the lineage. |
 

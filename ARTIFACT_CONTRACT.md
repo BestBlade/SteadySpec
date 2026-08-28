@@ -47,8 +47,13 @@ treat missing schemaVersion as legacy format, not as corruption.
 verb. Before RED, `start` captures exact bytes and mode for each declared regular
 file, or records that the path did not exist. It also binds the declared-path Git
 index and a workspace observation outside the active change/control directories.
-`commit` retains the snapshot until evidence and Grounding reconciliation finish;
-`finalize` removes it. `invalidate` records the rejected observation and
+`commit` retains the snapshot through verify; apply never finalizes a passing
+Candidate. `finalize-change` removes committed/restored snapshots only after
+the archive transaction is terminal. `restore-change --reason <text>` restores
+all slices in reverse creation order when a direction is rejected. Per-slice
+`finalize` remains an internal compatibility action. A missing change-wide
+snapshot fails closed because rejected bytes cannot be distinguished safely.
+`invalidate` records the rejected observation and
 `restore` writes the baseline only when every declared path is still either the
 bound invalidated value or already restored, the index is unchanged, and no
 out-of-bound workspace delta appeared.
@@ -61,6 +66,15 @@ blobs, symlinks, directory replacement, index changes, undeclared deltas, or
 post-invalidation bytes that cannot be distinguished fail closed with
 `attentionRequired=true`; safe restoration reports Agent ownership and keeps the
 delegated goal active.
+
+For Level 2-3, `grounding-slice-plan.json` uses schema v2 and carries
+`implementationDisposition`: `reuse|repair|extend|replace|new`, the existing
+candidate path (or exact `none` for `new`), Grounding basis IDs, a concrete
+non-reuse reason for `new`/`replace`, and superseded paths for `replace`.
+Passing proof cannot override a missing or contradictory disposition. After an
+explicit direction rejection and exact Candidate restoration, a genuinely new
+proposal/Grounding binding may prepare from the original baseline; stale
+current-state proposal/evidence must be replaced rather than patched forward.
 
 ## v0.6 Closure Lane Artifact Contract
 
@@ -1159,8 +1173,10 @@ archive and does not replace tests.
 |-------|-------|
 | Change | <change id> |
 | Intent Match | pass|gap|blocked |
+| Grounding Match | pass|gap|blocked |
 | Delegation Review | pass|misclassified|blocked |
 | Evidence Credibility | pass|gap|blocked |
+| Technical Assurance | pass|gap|blocked |
 | Risk Routing Review | pass|misclassified|blocked |
 | Debt/Fallback Visibility | pass|gap|blocked |
 | Recommended Next | continue|archive|handoff|re-open-intent|stop |
@@ -1170,7 +1186,10 @@ The checkpoint must name any proof claim that is too broad for its evidence.
 A missing authority boundary or actual pending user/shared decision routes to
 `re-open-intent` or `stop`. A blocked/misclassified evidence or risk record with
 no human decision remains Agent-owned repair and routes to `continue`.
-`archive` is structurally eligible only when all five gates are `pass`; visible
+Technical Assurance is separate from human authority. It passes only when each
+current passing slice records the real product entry point and an observed
+rejection of a plausible wrong shortcut. Missing technical observations are
+Agent-owned work. `archive` is structurally eligible only when all seven gates are `pass`; visible
 `gap` remains a migration state, not archive proof.
 
 ### Handoff Snapshot
@@ -1221,9 +1240,14 @@ Each completed slice in `evidence.md` must use this table shape:
 | Linked Decisions | <decision ids or None> |
 | Fallback | <fallback or None> |
 | Accepted Debt | <debt or None> |
+| Real Entry Point | <product entry point actually exercised> |
+| Wrong Shortcut Rejection | <shortcut>; check: <negative control>; observed: <rejection output> |
 ```
 
-Fallback is residual risk, not full proof.
+Workflow-authored evidence with these fields uses `schemaVersion: 2`. Existing
+schema-v1 evidence remains readable but has a Technical Assurance gap until an
+Agent reruns the completed proof and negative control. Fallback is residual
+risk, not full proof.
 
 ## Grill Question Schema
 

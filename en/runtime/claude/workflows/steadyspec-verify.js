@@ -396,6 +396,7 @@ const TRUST_CHECKPOINT_SCHEMA = {
     groundingMatch: { type: 'string', enum: ['pass', 'gap', 'blocked'] },
     delegationReview: { type: 'string', enum: ['pass', 'misclassified', 'blocked'] },
     evidenceCredibility: { type: 'string', enum: ['pass', 'gap', 'blocked'] },
+    technicalAssurance: { type: 'string', enum: ['pass', 'gap', 'blocked'] },
     riskRoutingReview: { type: 'string', enum: ['pass', 'misclassified', 'blocked'] },
     debtFallbackVisibility: { type: 'string', enum: ['pass', 'gap', 'blocked'] },
     recommendedNext: { type: 'string', enum: ['continue', 'archive', 'handoff', 're-open-intent', 'stop'] },
@@ -413,6 +414,7 @@ const TRUST_CHECKPOINT_SCHEMA = {
     'groundingMatch',
     'delegationReview',
     'evidenceCredibility',
+    'technicalAssurance',
     'riskRoutingReview',
     'debtFallbackVisibility',
     'recommendedNext',
@@ -904,8 +906,35 @@ const EVIDENCE_REQUIRED_FIELDS = [
   "linkedDecisionIds",
   "fallback",
   "acceptedDebt",
+  "realEntryPoint",
+  "wrongShortcutRejection",
 ]
+const TECHNICAL_EVIDENCE_FIELDS = ["realEntryPoint", "wrongShortcutRejection"]
 const EVIDENCE_RESULT_VALUES = ["pass", "fail", "drift", "fallback", "blocked"]
+
+function unfinishedTechnicalEvidenceValue(value) {
+  return !String(value || "").trim()
+    || /^(?:none|n\/a|tbd|todo|<.*>)$/i.test(String(value).trim())
+    || /<[^>\r\n]+>/.test(String(value))
+    || String(value).includes("evidence-migration-unavailable")
+}
+
+function unobservedWrongShortcutValue(value) {
+  return unfinishedTechnicalEvidenceValue(value)
+    || /^(?:not observed|unknown|unavailable)\b/i.test(String(value || "").trim())
+}
+
+function wrongShortcutRejectionIsBound(entry) {
+  const rejection = String(entry?.wrongShortcutRejection || "")
+  if (unfinishedTechnicalEvidenceValue(rejection)) return false
+  const match = rejection.match(/\bcheck\s*:\s*([\s\S]+?)\s*;\s*observed\s*:\s*([\s\S]+)$/i)
+  if (!match) return false
+  const negativeControl = match[1].trim()
+  const observation = match[2].trim()
+  return !unfinishedTechnicalEvidenceValue(negativeControl)
+    && negativeControl !== String(entry?.proofCommand || "").trim()
+    && !unobservedWrongShortcutValue(observation)
+}
 
 function validateEvidenceSource(source) {
   const normalized = {
@@ -1082,7 +1111,7 @@ function parsePreservedEvidence(text, view) {
 function normalizeEvidenceDocument(source) {
   const checked = validateEvidenceSource(source)
   const view = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     sourceStatus: checked.source.status,
     sourceFormat: checked.source.status === "absent" ? "absent" : "unknown",
     sourceText: checked.source.content,
@@ -1107,6 +1136,9 @@ function normalizeEvidenceDocument(source) {
   }
 
   const parseText = checked.source.content.replace(/^\uFEFF/, "")
+  const schemaMatch = parseText.match(/^schemaVersion:\s*(\d+)\s*$/m)
+  view.schemaVersion = schemaMatch ? Number(schemaMatch[1]) : 1
+  if (![1, 2].includes(view.schemaVersion)) view.blockingErrors.push(`unsupported-evidence-schema:${view.schemaVersion}`)
   view.groundingReconciliations = parseGroundingReconciliationRows(parseText)
   parsePreservedEvidence(parseText, view)
   const sliceMatches = [...parseText.matchAll(/^## Slice ([^:\r\n]+):[ \t]*(.*)$/gm)]
@@ -1141,6 +1173,8 @@ function normalizeEvidenceDocument(source) {
       linkedDecisionIds: rows["Linked Decisions"],
       fallback: rows.Fallback,
       acceptedDebt: rows["Accepted Debt"],
+      realEntryPoint: rows["Real Entry Point"],
+      wrongShortcutRejection: rows["Wrong Shortcut Rejection"],
     }
     if (!sliceIndex || seenIndices.has(sliceIndex)) {
       view.blockingErrors.push(`duplicate-or-missing-slice-index:${sliceIndex || "unknown"}`)
@@ -1156,7 +1190,7 @@ function normalizeEvidenceDocument(source) {
       if (typeof entry[field] !== "string" || entry[field].length === 0) {
         entry[field] = `evidence-migration-unavailable:${field}`
         view.gaps.push(`evidence-migration-unavailable:${field}@slice-${sliceIndex}`)
-        view.blockingErrors.push(`malformed-canonical-slice:${sliceIndex}`)
+        if (!(view.schemaVersion === 1 && TECHNICAL_EVIDENCE_FIELDS.includes(field))) view.blockingErrors.push(`malformed-canonical-slice:${sliceIndex}`)
       }
     }
     if (!EVIDENCE_RESULT_VALUES.includes(entry.result)) {
@@ -1167,22 +1201,25 @@ function normalizeEvidenceDocument(source) {
   }
   view.driftEvents = parseEvidenceEvents(parseText, "Drift Event Log", ["timestamp", "slice", "type", "action"], view)
   view.reSliceEvents = parseEvidenceEvents(parseText, "Re-slice Event Log", ["timestamp", "slice", "type", "risk", "owner", "impact"], view)
-  view.sourceFormat = view.preservedSources.length > 0 ? "mixed" : "canonical-v1"
+  view.sourceFormat = view.preservedSources.length > 0 ? "mixed" : `canonical-v${view.schemaVersion}`
   const changeIdMatch = parseText.match(/^# Evidence Record:\s*(.+)$/m)
   const changeId = changeIdMatch ? changeIdMatch[1].trim() : "change"
-  if (renderEvidenceDocument(view, changeId) !== checked.source.content
+  if (renderEvidenceDocument(view, changeId, view.schemaVersion) !== checked.source.content
       && !view.preservedSources.includes(checked.source.content)) {
     view.preservedSources.push(checked.source.content)
     view.gaps.push("evidence-migration-unavailable:unconsumed-source-content")
   }
-  view.sourceFormat = view.preservedSources.length > 0 ? "mixed" : "canonical-v1"
+  view.sourceFormat = view.preservedSources.length > 0 ? "mixed" : `canonical-v${view.schemaVersion}`
   if (view.preservedSources.length > 0 && !view.gaps.includes("evidence-migration-unavailable:preserved-source-fields")) {
     view.gaps.push("evidence-migration-unavailable:preserved-source-fields")
   }
   return view
 }
 
-function renderEvidenceSlice(entry) {
+function renderEvidenceSlice(entry, schemaVersion = 2) {
+  const technicalRows = schemaVersion >= 2
+    ? `| Real Entry Point | ${encodeEvidenceCell(entry.realEntryPoint)} |\n| Wrong Shortcut Rejection | ${encodeEvidenceCell(entry.wrongShortcutRejection)} |\n`
+    : ""
   return `## Slice ${entry.sliceIndex}: ${encodeEvidenceCell(entry.behavior)}
 
 | Field | Value |
@@ -1194,6 +1231,7 @@ function renderEvidenceSlice(entry) {
 | Linked Decisions | ${encodeEvidenceCell(entry.linkedDecisionIds)} |
 | Fallback | ${encodeEvidenceCell(entry.fallback)} |
 | Accepted Debt | ${encodeEvidenceCell(entry.acceptedDebt)} |
+${technicalRows}
 `
 }
 
@@ -1219,7 +1257,7 @@ function evidenceOverallStatusForSlices(slices) {
   return results.every((result) => result === "pass") ? "all-passed" : "partial"
 }
 
-function renderEvidenceDocument(view, changeId) {
+function renderEvidenceDocument(view, changeId, schemaVersion = 2) {
   const slices = [...(view.slices || [])].sort((left, right) => {
     const leftNumber = Number(left.sliceIndex)
     const rightNumber = Number(right.sliceIndex)
@@ -1237,14 +1275,14 @@ function renderEvidenceDocument(view, changeId) {
   const overallStatus = evidenceOverallStatusForSlices(slices)
   return `# Evidence Record: ${changeId}
 
-schemaVersion: 1
+schemaVersion: ${schemaVersion}
 
 ## Decision Provenance
 
 This canonical continuity record preserves prior slice evidence and appends only
 non-conflicting, proof-bound results. Human confirmation is not inferred.
 
-${slices.map(renderEvidenceSlice).join("\n")}## Drift Event Log
+${slices.map((entry) => renderEvidenceSlice(entry, schemaVersion)).join("\n")}## Drift Event Log
 
 | Timestamp | Slice | Type | Action |
 |-----------|-------|------|--------|
@@ -1274,11 +1312,18 @@ function evidenceVerificationPolicy(view) {
     return { evidenceCredibility: "blocked", archiveAllowed: false, requiredNext: "stop", gaps: [...(view.gaps || []), ...(view.blockingErrors || [])] }
   }
   const sentinelGaps = []
+  const technicalSentinelGaps = []
   for (const entry of view.slices || []) {
     for (const field of ["behavior", ...EVIDENCE_REQUIRED_FIELDS]) {
       if (String(entry[field] || "").includes("evidence-migration-unavailable")) {
-        sentinelGaps.push(`evidence-migration-unavailable:${field}@slice-${entry.sliceIndex || "unknown"}`)
+        const gap = `evidence-migration-unavailable:${field}@slice-${entry.sliceIndex || "unknown"}`
+        if (TECHNICAL_EVIDENCE_FIELDS.includes(field)) technicalSentinelGaps.push(gap)
+        else sentinelGaps.push(gap)
       }
+    }
+    if (unfinishedTechnicalEvidenceValue(entry.realEntryPoint)) technicalSentinelGaps.push(`real-entry-point-unproven@slice-${entry.sliceIndex || "unknown"}`)
+    if (!wrongShortcutRejectionIsBound(entry)) {
+      technicalSentinelGaps.push(`wrong-shortcut-not-observably-rejected@slice-${entry.sliceIndex || "unknown"}`)
     }
   }
   const stopResults = (view.slices || []).filter((entry) => ["fail", "drift"].includes(entry.result))
@@ -1301,11 +1346,35 @@ function evidenceVerificationPolicy(view) {
         : `blocked-proof-unresolved@slice-${entry.sliceIndex}`)],
     }
   }
+  if (technicalSentinelGaps.length > 0 || view.schemaVersion < 2) {
+    return {
+      evidenceCredibility: "gap",
+      archiveAllowed: false,
+      requiredNext: "continue",
+      gaps: [...(view.gaps || []), ...new Set(technicalSentinelGaps), ...(view.schemaVersion < 2 ? ["technical-assurance-schema-upgrade-required"] : [])],
+    }
+  }
   if (view.sourceStatus === "absent" || view.sourceFormat === "legacy-freeform" || view.sourceFormat === "mixed"
       || (view.gaps || []).length > 0 || (view.preservedSources || []).length > 0 || (view.slices || []).length === 0) {
     return { evidenceCredibility: "gap", archiveAllowed: false, requiredNext: "continue", gaps: [...(view.gaps || [])] }
   }
   return { evidenceCredibility: "pass", archiveAllowed: true, requiredNext: "archive", gaps: [] }
+}
+
+function technicalAssurancePolicy(view) {
+  if ((view.blockingErrors || []).length > 0 || ["unreadable", "unknown"].includes(view.sourceStatus)) {
+    return { status: "blocked", gaps: [...(view.blockingErrors || [])] }
+  }
+  const gaps = []
+  if (view.schemaVersion < 2) gaps.push("technical-assurance-schema-upgrade-required")
+  if ((view.slices || []).length === 0) gaps.push("technical-assurance-no-slices")
+  for (const entry of view.slices || []) {
+    const suffix = `@slice-${entry.sliceIndex || "unknown"}`
+    if (entry.result !== "pass") gaps.push(`technical-assurance-nonpassing-result:${entry.result || "missing"}${suffix}`)
+    if (unfinishedTechnicalEvidenceValue(entry.realEntryPoint)) gaps.push(`real-entry-point-unproven${suffix}`)
+    if (!wrongShortcutRejectionIsBound(entry)) gaps.push(`wrong-shortcut-not-observably-rejected${suffix}`)
+  }
+  return { status: gaps.length > 0 ? "gap" : "pass", gaps: [...new Set(gaps)] }
 }
 
 // END EVIDENCE CONTINUITY PURE
@@ -1441,6 +1510,7 @@ const groundingRequired = delegationArtifactCheck?.report?.groundingStatus === '
 
 const evidenceView = normalizeEvidenceDocument(context.evidenceSource)
 const evidencePolicy = evidenceVerificationPolicy(evidenceView)
+const technicalAssurance = technicalAssurancePolicy(evidenceView)
 
 const closure = await agent(
   `Inspect the optional SteadySpec closure lane and perform only its exact
@@ -1523,9 +1593,12 @@ let checkpoint = await agent(
      linkedDecisionIds: entry.linkedDecisionIds,
      fallback: entry.fallback,
      acceptedDebt: entry.acceptedDebt,
+     realEntryPoint: entry.realEntryPoint,
+     wrongShortcutRejection: entry.wrongShortcutRejection,
    })))}
    EVIDENCE SOURCE FORMAT: ${evidenceView.sourceFormat}
    EVIDENCE MIGRATION GAPS: ${(evidencePolicy.gaps || []).join('; ') || 'none'}
+   DETERMINISTIC TECHNICAL ASSURANCE: ${technicalAssurance.status}; gaps=${technicalAssurance.gaps.join('; ') || 'none'}
    LEDGER ENTRIES: ${(context.ledgerEntries || []).join('; ') || 'none'}
    PENDING USER DECISIONS: ${(context.pendingUserDecisions || []).join('; ') || 'none'}
    DEBT/FALLBACK: ${(context.debtAndFallback || []).join('; ') || 'none'}
@@ -1555,15 +1628,20 @@ let checkpoint = await agent(
       consequential challenge has a recorded owner/resolution. A missing or
       non-ready boundary, or unauthorized purpose/constraint change, is blocked.
    4. Evidence credibility: pass/gap/blocked. Do not treat fallback as proof.
-   5. Risk routing review: pass/misclassified/blocked. Hard high-risk triggers
+   5. Technical Assurance: pass/gap/blocked. It passes only when every
+      canonical passing slice records the real product entry point and an
+      observed rejection of a plausible wrong shortcut. A missing technical
+      observation is Agent-owned work and routes to continue, not a request
+      for the human to read all generated code.
+   6. Risk routing review: pass/misclassified/blocked. Hard high-risk triggers
        from ARTIFACT_CONTRACT.md cannot be downgraded by Agent judgment and
        remain must-read. `high` alone is not a pending user decision: reversible
        work explicitly covered by ready Delegated Decisions may remain
        Agent-owned. List a pending user decision only for user/shared ownership,
        an outcome/hard-constraint or undelegated acceptance/risk decision, or an
        irreversible external effect.
-   6. Debt/fallback visibility: pass/gap/blocked.
-   7. Return Grounding Outcome with non-negative integer counts for repository-
+   7. Debt/fallback visibility: pass/gap/blocked.
+   8. Return Grounding Outcome with non-negative integer counts for repository-
       fact questions, repository-fact rescues, and major structural resets.
       Counts are telemetry, not permanent candidate failure. A non-zero reset
       excludes a first-direction-prevention claim, but a restored and freshly
@@ -1571,7 +1649,7 @@ let checkpoint = await agent(
       claimBoundary. Count documented events; do not infer success from zero.
       Cite outcome evidence and state explicitly that packet completeness does
       not prove semantic correctness, causality, or general effectiveness.
-   8. Recommend exactly one next safest action:
+   9. Recommend exactly one next safest action:
       continue, archive, handoff, re-open-intent, or stop.
 
    Return must-read decisions first, then needs-glance decisions, then collapsed
@@ -1600,6 +1678,15 @@ if (evidencePolicy.evidenceCredibility !== 'pass') {
     checkpoint.recommendedNext = evidencePolicy.requiredNext
   }
   if (evidencePolicy.requiredNext === 'stop') checkpoint.recommendedNext = 'stop'
+}
+
+checkpoint.technicalAssurance = technicalAssurance.status
+if (technicalAssurance.status !== 'pass') {
+  checkpoint.evidenceGaps = [
+    ...(checkpoint.evidenceGaps || []),
+    ...(technicalAssurance.gaps || []),
+  ]
+  if (checkpoint.recommendedNext === 'archive') checkpoint.recommendedNext = 'continue'
 }
 
 const crossReviewDecision = crossReviewVerifyDecision(crossReviewPreflight, checkpoint.recommendedNext)
@@ -1651,6 +1738,7 @@ const writeResult = await agent(
     | Grounding Match | ${checkpoint.groundingMatch} |
     | Delegation Review | ${checkpoint.delegationReview} |
    | Evidence Credibility | ${checkpoint.evidenceCredibility} |
+   | Technical Assurance | ${checkpoint.technicalAssurance} |
    | Risk Routing Review | ${checkpoint.riskRoutingReview} |
    | Debt/Fallback Visibility | ${checkpoint.debtFallbackVisibility} |
    | Cross-Review Readiness | ${crossReviewPreflight.readiness} |
@@ -1729,6 +1817,7 @@ if (writeGateErrors.length === 0) {
     groundingMatch: checkpoint.groundingMatch,
     delegationReview: checkpoint.delegationReview,
     evidenceCredibility: checkpoint.evidenceCredibility,
+    technicalAssurance: checkpoint.technicalAssurance,
     riskRoutingReview: checkpoint.riskRoutingReview,
     debtFallbackVisibility: checkpoint.debtFallbackVisibility,
     recommendedNext: checkpoint.recommendedNext,
@@ -1746,6 +1835,7 @@ log(`  intent: ${checkpoint.intentMatch}`)
 log(`  grounding: ${checkpoint.groundingMatch}`)
 log(`  delegation: ${checkpoint.delegationReview}`)
 log(`  evidence: ${checkpoint.evidenceCredibility}`)
+log(`  technical assurance: ${checkpoint.technicalAssurance}`)
 log(`  risk routing: ${checkpoint.riskRoutingReview}`)
 log(`  debt/fallback: ${checkpoint.debtFallbackVisibility}`)
 log(`  recommended next: ${checkpoint.recommendedNext}`)
@@ -1770,6 +1860,7 @@ if (docsCheck) {
 const verifyBlocked = delegationGate.gateFailed || groundingGate.gateFailed
   || checkpoint.recommendedNext === 'stop' || writeGateErrors.length > 0
 const closureContinuationRequired = closure.enabled && closure.status !== 'candidate-ready'
+const technicalContinuationRequired = checkpoint.technicalAssurance !== 'pass'
 const attentionRequired = closure.attentionRequired === true
   || crossReviewPreflight.readiness === 'needs-user'
   || (checkpoint.pendingUserDecisions || []).length > 0
@@ -1783,6 +1874,8 @@ const recommendedNext = attentionRequired
       ? `AUTO-CONTINUE /steadyspec:verify ${changeId}: follow Closure action ${closure.action}.`
       : verifyBlocked
         ? `AUTO-CONTINUE ${changeId}: repair the recorded Grounding, evidence, or write/readback blocker, then rerun verify.`
+        : technicalContinuationRequired
+          ? `AUTO-CONTINUE /steadyspec:apply ${changeId} in mode=verify: refresh completed-slice technical evidence without implementation edits.`
         : checkpoint.recommendedNext === 'archive'
           ? `/steadyspec:archive ${changeId}`
           : checkpoint.recommendedNext === 'continue'
@@ -1791,7 +1884,7 @@ const recommendedNext = attentionRequired
 
 return {
   changeId: context.changeId,
-  status: verifyBlocked ? (attentionRequired ? 'needs-user' : 'agent-recovery-required') : closureContinuationRequired ? 'continuation-required' : 'verified',
+  status: verifyBlocked ? (attentionRequired ? 'needs-user' : 'agent-recovery-required') : (closureContinuationRequired || technicalContinuationRequired) ? 'continuation-required' : 'verified',
   attentionRequired,
   continuationOwner,
   recommendedNext,

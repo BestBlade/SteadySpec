@@ -252,8 +252,9 @@ Before agreement:
 ### Mechanism
 
 Produce one minimal unit as RED -> GREEN -> CLEAN: bind a credible observable
-check, build one coherent candidate, remove superseded paths, rerun the same
-check, and only then record completion. If the output reveals the intent or
+check and a plausible wrong-shortcut rejection, inspect the existing carrier
+and choose `reuse|repair|extend|replace|new`, build one coherent candidate,
+remove superseded paths, rerun both checks, and only then record completion. If the output reveals the intent or
 proof was wrong, invalidate the candidate and restore its baseline before
 revising intent; do not widen intent to preserve implementation.
 
@@ -263,7 +264,8 @@ This prevents execution drift: production changes the target, but the record sti
 
 `steadyspec-apply` first prepares a machine-bound checkpoint that preserves the
 current dirty-work inventory. Before each consequential slice it binds a
-`grounding-slice-plan.json`, then builds one coherent implementation, runs the
+schema-v2 `grounding-slice-plan.json` with a source-backed implementation
+disposition, then builds one coherent implementation, runs the
 proof, removes superseded or parallel paths, reruns the same proof, and
 reconciles every actual path delta in `evidence.md`. A post-checkpoint
 source edit is an implementation candidate, not retroactive proof that the
@@ -286,6 +288,9 @@ During production:
    a complete-looking evidence record launder an unplanned structure.
 7. Allow at most one strictly local repair. A directional correction or second
    failure invalidates the candidate; restore the baseline and rebuild.
+8. Keep a CLEAN Candidate recoverable through verify. Finalize it only after
+   terminal archive; explicit rejection restores the whole change before a
+   rewritten proposal starts a fresh direction.
 
 ### Composition Rule
 
@@ -323,6 +328,10 @@ verify also records **Grounding Match** separately from Intent Match and Evidenc
 Credibility. Passing compilation or behavior tests cannot make Grounding Match
 pass while a parallel path, ownership/dependency move, unresolved structural
 fact, or unreconciled slice remains.
+It also records **Technical Assurance** separately from human authority. This
+passes only when current evidence names the real entry point and the observed
+rejection of a plausible wrong shortcut; test volume and packet shape cannot
+substitute for that observation.
 
 ### Transferable Shape
 
@@ -342,7 +351,12 @@ Before accepting output:
 
 ### Mechanism
 
-When output changes what is true, update the durable record before the next phase depends on old truth. The record should say what was implemented, what was not, what changed, and what remains uncertain.
+When output changes what is true, update the durable record before the next
+phase depends on old truth. Revise or rewrite the semantic unit that is now
+wrong; do not leave the false current-state paragraph in place and append a
+correction beneath it. History belongs in version control or an explicit
+history section. The current record should say what is implemented, what is
+not, and what remains uncertain.
 
 This prevents record drift: the work is real, but the durable record keeps describing a previous world.
 

@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.9.1 (source release; canonical-state and Technical Assurance correction)
+
+Passing Candidate snapshots now survive apply and verify. Explicit direction
+rejection restores the whole change; cleanup occurs only after terminal
+archive. Level 2-3 slice plans bind `reuse|repair|extend|replace|new`, with
+source-backed reasons for `new`/`replace` and required removal of superseded
+replacement paths. The Assurance reducer rejects evidence-only or ID-only
+rebinding of a Candidate after `reject-current`.
+
+Evidence schema v2 records the real product entry point and an observed
+wrong-shortcut rejection. Verify exposes this as a separate Technical Assurance
+gate; legacy evidence remains readable but routes to Agent-owned proof refresh,
+not human code review. Current-state documents are rewritten at the incorrect
+semantic unit instead of accumulating correction paragraphs.
+
+Reinstallation now rewrites the single marked SteadySpec instruction block in
+place. It rejects duplicate or unterminated managed blocks instead of leaving a
+stale version declaration or appending another correction block. Unchanged
+substrate state preserves its original `createdAt` and is not rewritten merely
+to manufacture a new timestamp or hash.
+
 ## 0.9.0 (source release; anti-accretion apply semantics)
 
 Apply now closes every slice as `RED -> GREEN -> CLEAN`. Completion proof must

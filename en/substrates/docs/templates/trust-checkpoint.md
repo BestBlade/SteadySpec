@@ -11,6 +11,7 @@ schemaVersion: 1
 | Grounding Match | pass |
 | Delegation Review | pass |
 | Evidence Credibility | pass |
+| Technical Assurance | pass |
 | Risk Routing Review | pass |
 | Debt/Fallback Visibility | pass |
 | Recommended Next | archive |

@@ -55,7 +55,7 @@ substrate, while docs mode also resolves them deterministically.
 Any `blocked` trust dimension, or `misclassified` Delegation/Risk Routing
 Review, must set Recommended Next to `re-open-intent` or `stop`, and the
 top-level verify result remains blocked. An `archive` recommendation requires
-all five persisted trust dimensions to be `pass`; a `gap` remains visible and
+all seven persisted trust dimensions to be `pass`; a `gap` remains visible and
 routes to `continue` or `handoff` instead.
 
 On every substrate, run `steadyspec delegation-check --change <repo-relative-change-path> --phase verify --json`. A non-zero result blocks a
@@ -105,6 +105,22 @@ For each completed slice, compare the proof signal to the claim it supports.
   Constraint, verification is incomplete rather than pass-with-caveat.
 
 If all slices are already complete and the runtime supports it, verify-flow may use the apply workflow's `mode: "verify"` behavior to re-run proof signals without implementing new code.
+
+### Gate 2.5: Technical Assurance
+
+Assess Technical Assurance separately from human authority and Evidence
+Credibility. It is `pass` only when every current passing slice records the real
+product entry point and an actually observed rejection of a plausible wrong
+shortcut. A same-session test count, fixture, checkpoint, hash, or validator is
+not a substitute. Missing observations are Agent-owned: rerun the completed
+slice in apply `mode: "verify"`; do not ask the human to read generated code.
+
+If the user explicitly rejects the implemented direction, run `steadyspec
+candidate restore-change --change <repo-relative-change-path> --reason
+<rejection> --json` before re-propose. Replace stale current-state proposal and
+evidence content; do not append “the prior text was wrong” beneath it or patch
+the rejected implementation. A new proposal/Grounding binding starts from the
+restored baseline.
 
 #### Optional v0.6 closure lane
 
@@ -269,6 +285,7 @@ Minimum shape:
 | Grounding Match | pass|gap|blocked |
 | Delegation Review | pass|misclassified|blocked |
 | Evidence Credibility | pass|gap|blocked |
+| Technical Assurance | pass|gap|blocked |
 | Risk Routing Review | pass|misclassified|blocked |
 | Debt/Fallback Visibility | pass|gap|blocked |
 | Recommended Next | continue|archive|handoff|re-open-intent|stop |
@@ -288,7 +305,7 @@ Also include:
 - next safest action rationale
 
 After writing on every substrate, rerun `steadyspec delegation-check --change
-<repo-relative-change-path> --phase verify --json` and require its Change, five
+<repo-relative-change-path> --phase verify --json` and require its Change, seven
 trust dimensions, and Recommended Next to equal the intended checkpoint. A
 mismatch blocks `verified`. In docs mode also run `steadyspec check
 <change-id-or-path> --phase verify --substrate docs`; fail or unavailable is

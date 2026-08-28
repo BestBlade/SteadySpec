@@ -39,8 +39,9 @@ for every substrate, not only docs mode:
    change-relative `path.md#markdown-anchor`; read back the target file and
    heading inside the active change. Docs mode additionally enforces this
    existence check deterministically.
-3. Read `trust-checkpoint.md`. Intent Match, Grounding Match, Delegation Review, Evidence
-   Credibility, Risk Routing Review, and Debt/Fallback Visibility must all be
+3. Read `trust-checkpoint.md`. Intent Match, Grounding Match, Delegation Review,
+   Evidence Credibility, Technical Assurance, Risk Routing Review, and
+   Debt/Fallback Visibility must all be
    `pass`, and Recommended Next must be `archive`. A missing checkpoint, any
    `gap`/`blocked`/`misclassified` gate, or any other recommendation STOPs
    archive and routes back to `steadyspec-verify-flow`.
@@ -180,6 +181,12 @@ On confirm:
 1. Write `<substrate>/changes/<change-id>/archive.md` (or substrate's equivalent) with the complete fields verified in Gate 4, the durable truth results from Gate 5, promoted/parked/rejected directions when capability lane exists, and rollup link if any.
 2. If the substrate is docs mode and `steadyspec check` is available, run `steadyspec check <change-id-or-path> --phase archive --substrate docs` after writing `archive.md` and before moving/closing the change. If it fails, leave the change active, report the checker errors, and do not archive.
 3. Move the change directory to the substrate's archive location (e.g. `openspec/changes/archive/<change-id>/` for OpenSpec).
+4. Only after the move transaction reports terminal archived state, run
+   `steadyspec candidate finalize-change --change
+   <original-repo-relative-change-path> --json`. This removes only committed or
+   already-restored Candidate snapshots. If cleanup fails, the archive remains
+   archived; recovery is Agent-owned and must not repeat the archive transaction
+   or ask the human to inspect code.
 
 On cancel: do not write or move. Preserve gate outputs for resumed archive-flow invocation.
 

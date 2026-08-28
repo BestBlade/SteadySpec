@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "contractVersion": 1,
   "recordType": "grounding-slice-plan",
   "changeId": "<active-change-id>",
@@ -15,6 +15,13 @@
     }
   ],
   "expectedSemanticDeltas": {
+    "implementationDisposition": {
+      "kind": "reuse",
+      "existingCandidate": "<repository-relative-existing-provider>",
+      "basisIds": ["<repository-evidence-id>"],
+      "nonReuseReason": "none",
+      "supersededPaths": []
+    },
     "ownerDependency": {
       "status": "none",
       "basisIds": ["<repository-evidence-id>"],

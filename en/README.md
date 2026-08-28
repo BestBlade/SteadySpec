@@ -7,7 +7,7 @@ preserve authorized purpose, challenge questionable means without usurpation,
 avoid premature low-ceiling convergence, and keep claims inside evidence. It
 does not create, transfer, or discharge responsibility.
 
-SteadySpec `0.9.0` is a source-distributed pre-1.0 release. It is not published
+SteadySpec `0.9.1` is a source-distributed pre-1.0 release. It is not published
 to npm and its replay/pilot evidence remains open. The current normative,
 compatibility-protected software reference lifecycle is
 `explore -> propose -> apply -> verify -> archive`. It is a means of realizing

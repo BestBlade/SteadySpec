@@ -67,7 +67,7 @@ protocol/schema/conformance 在 1.0 前都是实验性表面，可能通过新�
 
 ## 安装
 
-`0.9.0` 是 1.0 前的源码发布，**没有发布到 npm registry**。
+`0.9.1` 是 1.0 前的源码发布，**没有发布到 npm registry**。
 不要运行 registry 安装，也不要使用 `npx steadyspec`。只从官方 GitHub
 仓库取得源码并固定到可信 commit，然后验证、打包并安装本地 tarball：
 
@@ -81,7 +81,7 @@ git rev-parse HEAD
 node --version  # 必须为 18 或更高
 npm test        # 只做 CLI 入口 smoke
 npm pack
-npm install --global .\steadyspec-0.9.0.tgz
+npm install --global .\steadyspec-0.9.1.tgz
 steadyspec --help
 ```
 
@@ -114,10 +114,13 @@ steadyspec candidate start --change <change-path> --slice <id> --path <exact-fil
 steadyspec candidate commit --change <change-path> --slice <id> --json
 steadyspec candidate invalidate --change <change-path> --slice <id> --reason <reason> --json
 steadyspec candidate restore --change <change-path> --slice <id> --json
-steadyspec candidate finalize --change <change-path> --slice <id> --json
+steadyspec candidate restore-change --change <change-path> --reason <direction-rejection> --json
+steadyspec candidate finalize-change --change <original-change-path> --json
 ```
 
-安全恢复后，`attentionRequired=false` 表示 Agent 必须换一种策略继续，已委托 goal
+`commit` 后的精确快照会保留到 verify。明确否定实现方向时，先用
+`restore-change` 回到基线再重新 propose；只有 archive 已终态成功后才运行
+`finalize-change`。安全恢复后，`attentionRequired=false` 表示 Agent 必须换一种策略继续，已委托 goal
 仍然有效。只有授权/结果变化、不可逆外部副作用或不安全字节边界才交给人。这个
 事务只恢复已声明的本地文件字节，不撤销网络/数据库副作用，也不证明实现正确。
 
@@ -240,7 +243,7 @@ steadyspec delegation-check --change <repo-relative-change-path> --phase archive
 或者真实路径别名到内置命名空间，该预检就会阻止写入。把工作流适配到其他
 宿主时，不要绕过这一步。
 
-archive 校验要求 `Delegation Status: ready`、可解析的授权引用、五个 trust
+archive 校验要求 `Delegation Status: ready`、可解析的授权引用、七个 trust
 gate 全部为 `pass`，并且 `Recommended Next: archive`。归档事务会把这组
 工件指纹绑定到 prepare/commit/resume。它仍只是结构证据，不是语义真理或
 人的最终验收。

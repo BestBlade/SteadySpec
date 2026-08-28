@@ -13,6 +13,7 @@ const TRUST_FIELD_VALUES = {
   "Grounding Match": new Set(["pass", "gap", "blocked"]),
   "Delegation Review": DELEGATION_REVIEW_VALUES,
   "Evidence Credibility": new Set(["pass", "gap", "blocked"]),
+  "Technical Assurance": new Set(["pass", "gap", "blocked"]),
   "Risk Routing Review": new Set(["pass", "misclassified", "blocked"]),
   "Debt/Fallback Visibility": new Set(["pass", "gap", "blocked"]),
 };
@@ -47,6 +48,11 @@ const REQUIRED_EVIDENCE_FIELDS = [
   "Linked Decisions",
   "Fallback",
   "Accepted Debt",
+];
+
+const REQUIRED_TECHNICAL_EVIDENCE_FIELDS = [
+  "Real Entry Point",
+  "Wrong Shortcut Rejection",
 ];
 
 const REQUIRED_ARCHIVE_ANCHORS = [
@@ -146,6 +152,43 @@ function fieldValues(text, field) {
     .map(tableCells)
     .filter((cells) => cells.length === 2 && cells[0].toLowerCase() === expected)
     .map((cells) => cells[1].replace(/\\\|/g, "|").trim());
+}
+
+function decodeEvidenceValue(value) {
+  const text = String(value || "");
+  if (!text.startsWith("uri:")) return text;
+  try { return decodeURIComponent(text.slice(4)); }
+  catch (error) { return "evidence-migration-unavailable:invalid-cell-encoding"; }
+}
+
+function evidenceSupportsTechnicalAssurance(changeDir) {
+  const evidence = readIfExists(path.join(changeDir, "evidence.md"));
+  const errors = [];
+  if (evidence === null) return { ok: false, errors: ["evidence-missing"] };
+  if (!/^schemaVersion:\s*2\s*$/m.test(evidence)) errors.push("evidence-schema-v2-required");
+  const proofCommands = fieldValues(evidence, "Proof Command").map(decodeEvidenceValue);
+  const results = fieldValues(evidence, "Result").map(decodeEvidenceValue);
+  const entries = fieldValues(evidence, "Real Entry Point").map(decodeEvidenceValue);
+  const rejections = fieldValues(evidence, "Wrong Shortcut Rejection").map(decodeEvidenceValue);
+  if (results.length === 0 || proofCommands.length !== results.length || entries.length !== results.length || rejections.length !== results.length) errors.push("technical-evidence-row-count-mismatch");
+  if (results.some((value) => value !== "pass")) errors.push("technical-evidence-requires-passing-slices");
+  const unfinished = (value) => !String(value || "").trim()
+    || /^(?:none|n\/a|tbd|todo|<.*>)$/i.test(String(value).trim())
+    || /<[^>\r\n]+>/.test(String(value))
+    || String(value).includes("evidence-migration-unavailable");
+  if (entries.some(unfinished)) errors.push("real-entry-point-unfinished");
+  if (rejections.some((value, index) => {
+    if (unfinished(value)) return true;
+    const match = String(value).match(/\bcheck\s*:\s*([\s\S]+?)\s*;\s*observed\s*:\s*([\s\S]+)$/i);
+    if (!match) return true;
+    const negativeControl = match[1].trim();
+    const observation = match[2].trim();
+    return unfinished(negativeControl) || negativeControl === String(proofCommands[index] || "").trim()
+      || unfinished(observation) || /^(?:not observed|unknown|unavailable)\b/i.test(observation);
+  })) {
+    errors.push("wrong-shortcut-rejection-not-observed");
+  }
+  return { ok: errors.length === 0, errors };
 }
 
 function isUnfinishedDelegationValue(value) {
@@ -326,7 +369,7 @@ function checkedTaskCount(tasksText) {
 
 function checkSchema(text, file, results) {
   if (!hasSchemaVersion(text)) {
-    addWarning(results, "DOCS_SCHEMA_MISSING", file, `${file} has no schemaVersion: 1 marker; treating as legacy input.`);
+    addWarning(results, "DOCS_SCHEMA_MISSING", file, `${file} has no supported schemaVersion marker; treating as legacy input.`);
   }
 }
 
@@ -425,9 +468,13 @@ function validateApply(changeDir, results) {
       addError(results, "DOCS_EVIDENCE_MISSING_FIELD", "evidence.md", `Missing required evidence field: ${field}`);
     }
   }
-  const evidenceResult = fieldValue(evidence, "Result");
-  if (evidenceResult && !RESULT_VALUES.has(evidenceResult)) {
-    addError(results, "DOCS_EVIDENCE_INVALID_RESULT", "evidence.md", `Evidence Result must be one of: ${Array.from(RESULT_VALUES).join(", ")}`);
+  if (/^schemaVersion:\s*2\s*$/m.test(evidence)) {
+    for (const field of REQUIRED_TECHNICAL_EVIDENCE_FIELDS) {
+      if (!hasField(evidence, field)) addError(results, "DOCS_EVIDENCE_MISSING_TECHNICAL_FIELD", "evidence.md", `Missing required technical evidence field: ${field}`);
+    }
+  }
+  for (const evidenceResult of fieldValues(evidence, "Result").map(decodeEvidenceValue)) {
+    if (evidenceResult && !RESULT_VALUES.has(evidenceResult)) addError(results, "DOCS_EVIDENCE_INVALID_RESULT", "evidence.md", `Evidence Result must be one of: ${Array.from(RESULT_VALUES).join(", ")}`);
   }
 }
 
@@ -480,6 +527,10 @@ function validateTrustCheckpointSection(changeDir, trustSection, results, codePr
       .filter(([field]) => observed[field] !== "pass")
       .map(([field]) => field);
     if (nonPassing.length > 0) addError(results, `${codePrefix}_ARCHIVE_WITH_NONPASSING_GATE`, "trust-checkpoint.md", `Archive requires every trust gate to pass; non-passing: ${nonPassing.join(", ")}`);
+  }
+  if (observed["Technical Assurance"] === "pass") {
+    const assurance = evidenceSupportsTechnicalAssurance(changeDir);
+    for (const reason of assurance.errors) addError(results, `${codePrefix}_TECHNICAL_ASSURANCE_UNSUPPORTED`, "evidence.md", `Technical Assurance cannot pass: ${reason}`);
   }
   if (requireArchiveReady && observed["Recommended Next"] !== "archive") {
     addError(results, `${codePrefix}_NEXT_NOT_ARCHIVE`, "trust-checkpoint.md", `Archive requires Recommended Next=archive, observed: ${observed["Recommended Next"]}`);
@@ -576,6 +627,7 @@ function checkDelegationArtifacts(changeDir, options = {}) {
         groundingMatch: trustValidation.observed["Grounding Match"],
         delegationReview,
         evidenceCredibility: trustValidation.observed["Evidence Credibility"],
+        technicalAssurance: trustValidation.observed["Technical Assurance"],
         riskRoutingReview: trustValidation.observed["Risk Routing Review"],
         debtFallbackVisibility: trustValidation.observed["Debt/Fallback Visibility"],
         recommendedNext,

@@ -47,10 +47,15 @@ does not make the resulting decision true or correct.
 Resolved challenge authority uses change-relative
 `path.md#markdown-heading-anchor` references. Docs mode checks that the target
 and heading exist inside the change. Verify binds the trust result; archive on
-every substrate requires a ready boundary, all five persisted trust gates
+every substrate requires a ready boundary, all seven persisted trust gates
 `pass`, and
 Recommended Next `archive`. These are structural lineage checks, not actor
 authentication or proof that the referenced decision is sufficient.
+
+Technical Assurance is one of those gates: current passing slices must record
+the real product entry point and an observed rejection of a plausible wrong
+shortcut. Missing technical evidence routes back to Agent proof refresh, not
+to a human request to read all generated code.
 
 A host agent's goal or planning
 facility may sequence multiple changes. SteadySpec retains each change's own
@@ -489,7 +494,7 @@ signal.
 ## Quick start
 
 See [QUICKSTART.md](QUICKSTART.md) for the complete source-only installation,
-verification, agent handoff, and manual cleanup contract. `0.9.0` is a
+verification, agent handoff, and manual cleanup contract. `0.9.1` is a
 source-only pre-1.0 release and is not published to the npm registry; do
 not use a registry install or `npx`.
 
@@ -501,7 +506,7 @@ git remote get-url origin
 git rev-parse HEAD
 npm test
 npm pack
-npm install --global .\steadyspec-0.9.0.tgz
+npm install --global .\steadyspec-0.9.1.tgz
 
 Set-Location D:\path\to\my-project
 steadyspec init --runtime codex --substrate docs --dry-run
@@ -634,7 +639,7 @@ top-level `update` or project-level `uninstall` command. See
 
 ## Stability
 
-`0.9.0` is a pre-1.0 source release. RED -> GREEN -> CLEAN,
+`0.9.1` is a pre-1.0 source release. RED -> GREEN -> CLEAN,
 candidate invalidation, Grounding v3, the
 assurance protocol, schemas, conformance catalog, and reference process remain
 bounded or experimental. They may change

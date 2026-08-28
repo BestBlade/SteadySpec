@@ -42,6 +42,10 @@ Use when the user wants an end-to-end SDD flow or is unsure which SDD skill to u
    propose. Level 0-1 work does not acquire the full packet merely to satisfy
    this router.
 4. Route by decision tree:
+   - if the user explicitly rejects the current implementation direction ->
+     `steadyspec-verify`; its rejection branch must restore the retained
+     change-wide Candidate before rewriting current-state proposal/evidence and
+     routing a fresh direction to propose
    - if no valid intent record: unclear plan -> `steadyspec-explore`; forked direction -> `steadyspec-debate`; otherwise -> `steadyspec-propose`, whose full-governed path always performs current-system grounding and conditionally performs history archaeology
    - elif Level 2-3 grounding readiness is missing, stale, or unresolved -> `steadyspec-propose`
    - elif no valid evidence record -> `steadyspec-apply`
@@ -71,6 +75,8 @@ Report selected level, substrate, artifacts found/missing, next skill, human dec
 
 - Fails when missing, empty, or stale artifacts are treated as completed phases.
 - Fails when ambiguous state is routed by default instead of pausing.
+- Fails when explicit implementation rejection is treated as ordinary feedback
+  and routed into another patch without Candidate restoration.
 - Fails when the router starts doing phase work instead of handing off.
 - Fails when it routes to a propose surface that lacks the code-owned pre-write path gate.
 - Fails when `Delegation Status: ready` is treated as full-governed apply readiness without a fresh matching Grounding Status.

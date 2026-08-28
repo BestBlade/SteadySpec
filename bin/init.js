@@ -177,6 +177,7 @@ Usage:
   steadyspec grounding check --change <repo-relative-change-path> --phase <proposal|apply|verify> [--json]
   steadyspec grounding <slice-start|slice-invalidate|slice-restore|slice-reconcile> --change <repo-relative-change-path> --slice <slice-id> [--reason <text>] [--json]
   steadyspec candidate <start|status|invalidate|restore|commit|finalize> --change <repo-relative-change-path> --slice <slice-id> [--path <repo-relative-path>] [--reason <text>] [--json]
+  steadyspec candidate <restore-change|finalize-change> --change <repo-relative-change-path> [--reason <text>] [--json]
   steadyspec cross-review --change <change-id-or-path> [--reviewer claude] [--mode design|review|debate|evaluate] [--run|--run-if-needed]
   steadyspec closure --change <change-id-or-path> --prepare|--status|--run-proofs|--check|--restore-invalidated [--reason <text>] [--json]
   steadyspec assurance reduce --trace <file> --json
@@ -261,13 +262,28 @@ function copyDir(src, dest, base = src) {
   }
 }
 
-function appendSnippet(filePath, snippet) {
+function upsertSnippet(filePath, snippet) {
   const marker = "<!-- steadyspec -->";
+  const endMarker = "<!-- /steadyspec -->";
   const existing = fs.existsSync(filePath) ? fs.readFileSync(filePath, "utf8") : "";
-  if (existing.includes(marker)) return false;
-  const next = `${existing.trimEnd()}\n\n${marker}\n${snippet.trim()}\n<!-- /steadyspec -->\n`;
+  const replacement = `${marker}\n${snippet.trim()}\n${endMarker}`;
+  const start = existing.indexOf(marker);
+  let next;
+  let action;
+  if (start < 0) {
+    next = `${existing.trimEnd()}\n\n${replacement}\n`;
+    action = "added";
+  } else {
+    if (existing.indexOf(marker, start + marker.length) >= 0) throw new Error(`${filePath} contains multiple SteadySpec instruction blocks`);
+    const end = existing.indexOf(endMarker, start + marker.length);
+    if (end < 0) throw new Error(`${filePath} contains an unterminated SteadySpec instruction block`);
+    next = `${existing.slice(0, start)}${replacement}${existing.slice(end + endMarker.length)}`;
+    if (!next.endsWith("\n")) next += "\n";
+    action = next === existing ? "unchanged" : "updated";
+  }
+  if (action === "unchanged") return action;
   fs.writeFileSync(filePath, next, "utf8");
-  return true;
+  return action;
 }
 
 function runtimePaths(project, runtime) {
@@ -566,7 +582,22 @@ function injectInstructionBlock(plan, project, manifest, substrate, substrateFil
   const entrySkill = manifest.install.entrySkill;
   const routerSkill = manifest.install.routerSkill;
   const snippet = `
-This project uses SteadySpec - anti-drift methodology with five outward verbs (\`/steadyspec:explore\` / \`:propose\` / \`:apply\` / \`:verify\` / \`:archive\`).
+This project uses the SteadySpec \`0.9.1\` source release for purpose-faithful
+delegation under retained external human accountability. Its current software
+lifecycle keeps five outward verbs (\`/steadyspec:explore\` / \`:propose\` /
+\`:apply\` / \`:verify\` / \`:archive\`).
+
+For full-governed work, Grounding binds each slice to
+\`reuse|repair|extend|replace|new\` before implementation. Exact-path Candidate
+snapshots survive commit and verify. A rejected implementation direction uses
+\`candidate restore-change\` before re-proposal; only terminal archive runs
+\`candidate finalize-change\`. Technical Assurance records the real entry point
+and an observed rejection of a plausible wrong shortcut. Current-state code and
+documents replace an incorrect semantic unit instead of appending a correction.
+
+Ordinary GameSpec exploration remains on its own lightweight path. The five
+verbs and optional assurance mechanisms are means, not the product purpose;
+machine checks and agent agreement do not discharge human accountability.
 
 Quick start:
 - \`/steadyspec:explore\` (no topic) — status report; \`/steadyspec:explore <topic>\` — topical exploration.
@@ -581,26 +612,29 @@ Adoption guidance: \`${entrySkill}\`. Workflow router: \`${routerSkill}\`.
 `;
 
   if (fs.existsSync(plan.instructionFile)) {
-    console.log(`notice: will append SteadySpec instructions to existing ${path.basename(plan.instructionFile)} (${fs.statSync(plan.instructionFile).size} bytes).`);
+    const existingInstructions = fs.readFileSync(plan.instructionFile, "utf8");
+    const action = existingInstructions.includes("<!-- steadyspec -->") ? "update the managed SteadySpec block in" : "append SteadySpec instructions to";
+    console.log(`notice: will ${action} existing ${path.basename(plan.instructionFile)} (${fs.statSync(plan.instructionFile).size} bytes).`);
   } else {
     console.log(`notice: will create ${path.basename(plan.instructionFile)} with SteadySpec instructions.`);
   }
   if (dryRun) return;
-  const changed = appendSnippet(plan.instructionFile, snippet);
-  console.log(changed ? `Injected instructions: ${path.basename(plan.instructionFile)}` : `Instructions already present in ${path.basename(plan.instructionFile)}`);
+  const action = upsertSnippet(plan.instructionFile, snippet);
+  console.log(action === "unchanged" ? `Instructions already current in ${path.basename(plan.instructionFile)}` : `${action === "added" ? "Injected" : "Updated"} instructions: ${path.basename(plan.instructionFile)}`);
 }
 
 function writeSubstrateState(substrateFile, substrate, dryRun) {
   console.log(`state: ${substrateFile}`);
   if (dryRun) return;
   fs.mkdirSync(path.dirname(substrateFile), { recursive: true });
+  const existing = fs.existsSync(substrateFile) ? readJson(substrateFile) : null;
   const state = {
     schemaVersion: 1,
     primary: substrate.primary,
     detected: substrate.detected,
     note: substrate.note,
     source: substrate.source,
-    createdAt: new Date().toISOString(),
+    createdAt: existing?.schemaVersion === 1 && typeof existing.createdAt === "string" ? existing.createdAt : new Date().toISOString(),
   };
   if (substrate.primary === "docs") {
     state.contract = {
@@ -610,7 +644,9 @@ function writeSubstrateState(substrateFile, substrate, dryRun) {
       templates: ".steadyspec/substrates/docs/templates",
     };
   }
-  fs.writeFileSync(substrateFile, `${JSON.stringify(state, null, 2)}\n`, "utf8");
+  const content = `${JSON.stringify(state, null, 2)}\n`;
+  if (fs.existsSync(substrateFile) && fs.readFileSync(substrateFile, "utf8") === content) return;
+  fs.writeFileSync(substrateFile, content, "utf8");
 }
 
 function writeCrossReviewState(project, args) {

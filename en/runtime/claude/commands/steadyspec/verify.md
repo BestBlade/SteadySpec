@@ -18,9 +18,14 @@ result explicitly has `attentionRequired=true`.
 
 1. output-vs-authorized-outcome and hard-constraints review, including delegation/challenge resolution
 2. evidence credibility review
-3. decision ownership and risk routing review
-4. debt/fallback visibility review
-5. next safest action recommendation
+3. Technical Assurance from real-entry-point plus observed wrong-shortcut rejection; missing observations route back to Agent proof refresh, not human code review
+4. decision ownership and risk routing review
+5. debt/fallback visibility review
+6. next safest action recommendation
+
+An explicit human rejection of the implemented direction restores the retained
+change Candidate before re-propose. Replace stale current-state artifacts; do
+not append a correction paragraph or patch the rejected implementation.
 
 It may produce `trust-checkpoint.md` and a handoff snapshot. It must not write `archive.md` or move the change directory.
 Any blocked trust dimension, or a misclassified Delegation/Risk Routing Review,

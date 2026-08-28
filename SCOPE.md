@@ -63,7 +63,7 @@ product.
 
 ## v0.9 source-release distribution boundary
 
-`0.9.0` is distributed as a GitHub source release and is blocked from npm
+`0.9.1` is distributed as a GitHub source release and is blocked from npm
 publication by `package.json`. Users install a locally built
 tarball from a trusted commit. Local validation, CI, and ordinary dogfood are
 bounded evidence. RED -> GREEN -> CLEAN and candidate invalidation are apply
@@ -80,6 +80,15 @@ Agent-owned; machine reports use `attentionRequired` and `continuationOwner` so
 Candidate failure does not become Goal cancellation. This is a continuation
 directive to the host Agent, not a claim that SteadySpec owns or authenticates
 the host's goal state.
+
+The 0.9.1 correction keeps committed snapshots through
+verify and removes them only after terminal archive. An explicit direction
+rejection may restore every slice before re-propose. Level 2-3 slice plans bind
+`reuse|repair|extend|replace|new`; `new`/`replace` require source-backed reasons.
+Technical Assurance requires the real entry point plus an observed rejection
+of a plausible wrong shortcut. These mechanisms reduce patch-forward and proof
+theater opportunities; they still do not prove semantic correctness or causal
+reduction in human attention.
 
 This is mechanism-level sufficiency only for the declared-path, single-operator,
 file-workspace boundary. It does not roll back external effects, authenticate a

@@ -7,7 +7,7 @@ tags: [steadyspec, archive, workflow]
 
 SteadySpec archive verb. Before the five ordinary gates, require on every
 substrate a ready structured Delegation Boundary plus a current
-`trust-checkpoint.md` whose trust gates, including Grounding Match, are all `pass` and whose
+`trust-checkpoint.md` whose trust gates, including Grounding Match and Technical Assurance, are all `pass` and whose
 Recommended Next is `archive`. Resolved authority refs use change-relative `path.md#anchor` and
 their targets/headings are read back inside the change; missing,
 unresolved, unbound, blocked, misclassified, or non-archive states route back to
@@ -39,6 +39,10 @@ If any gate fails, archive does not write and the verb reports what blocked. Aft
 ---
 
 For docs substrate, run `steadyspec check <change-id-or-path> --phase archive --substrate docs` after writing `archive.md` and before moving/closing the change. If it fails, leave the change active and report the checker errors.
+
+After the archive transaction alone reports terminal archived state, run
+`steadyspec candidate finalize-change --change <original-change-path> --json`.
+Cleanup failure is Agent-owned and must not repeat archive.
 
 ---
 

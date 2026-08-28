@@ -81,7 +81,7 @@ change incompatibly under a new `protocolVersion`.
 
 ## Source-only install
 
-SteadySpec `0.9.0` is a source-only pre-1.0 release and is **not published to
+SteadySpec `0.9.1` is a source-only pre-1.0 release and is **not published to
 the npm registry**. Do not run a
 registry install or `npx steadyspec`; an unqualified registry package is not a
 supported distribution of this project. Install only from the official source
@@ -99,7 +99,7 @@ git rev-parse HEAD
 node --version  # must be 18 or newer
 npm test        # direct CLI smoke only
 npm pack
-npm install --global .\steadyspec-0.9.0.tgz
+npm install --global .\steadyspec-0.9.1.tgz
 steadyspec --help
 ```
 
@@ -141,10 +141,13 @@ steadyspec candidate start --change <change-path> --slice <id> --path <exact-fil
 steadyspec candidate commit --change <change-path> --slice <id> --json
 steadyspec candidate invalidate --change <change-path> --slice <id> --reason <reason> --json
 steadyspec candidate restore --change <change-path> --slice <id> --json
-steadyspec candidate finalize --change <change-path> --slice <id> --json
+steadyspec candidate restore-change --change <change-path> --reason <direction-rejection> --json
+steadyspec candidate finalize-change --change <original-change-path> --json
 ```
 
-After safe restoration, `attentionRequired=false` means the Agent rebuilds with
+`commit` keeps the exact snapshot through verify. An explicit direction
+rejection uses `restore-change` before re-propose; `finalize-change` runs only
+after terminal archive. After safe restoration, `attentionRequired=false` means the Agent rebuilds with
 a distinct strategy and the delegated goal remains active. Human attention is
 required only for authority/outcome changes, irreversible external effects, or
 an unsafe byte boundary. This transaction restores declared local file bytes;
@@ -292,7 +295,7 @@ into built-in namespaces. Do not bypass this preflight when adapting the
 workflow to another host.
 
 The archive form requires `Delegation Status: ready`, resolvable authority
-references, all five trust dimensions `pass`, and `Recommended Next: archive`. The
+references, all seven trust dimensions `pass`, and `Recommended Next: archive`. The
 archive transaction binds this artifact fingerprint across prepare/commit/resume.
 It remains structural evidence, not semantic truth or human acceptance.
 

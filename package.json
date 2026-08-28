@@ -1,6 +1,6 @@
 {
   "name": "steadyspec",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "private": true,
   "description": "Source-distributed method for purpose-faithful delegation of software work to AI agents under retained external human accountability.",
   "bin": {
