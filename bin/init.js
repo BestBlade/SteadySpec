@@ -582,7 +582,7 @@ function injectInstructionBlock(plan, project, manifest, substrate, substrateFil
   const entrySkill = manifest.install.entrySkill;
   const routerSkill = manifest.install.routerSkill;
   const snippet = `
-This project uses the SteadySpec \`0.9.1\` source release for purpose-faithful
+This project uses the SteadySpec \`0.9.2\` source release for purpose-faithful
 delegation under retained external human accountability. Its current software
 lifecycle keeps five outward verbs (\`/steadyspec:explore\` / \`:propose\` /
 \`:apply\` / \`:verify\` / \`:archive\`).

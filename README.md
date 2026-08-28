@@ -494,7 +494,7 @@ signal.
 ## Quick start
 
 See [QUICKSTART.md](QUICKSTART.md) for the complete source-only installation,
-verification, agent handoff, and manual cleanup contract. `0.9.1` is a
+verification, agent handoff, and manual cleanup contract. `0.9.2` is a
 source-only pre-1.0 release and is not published to the npm registry; do
 not use a registry install or `npx`.
 
@@ -506,7 +506,7 @@ git remote get-url origin
 git rev-parse HEAD
 npm test
 npm pack
-npm install --global .\steadyspec-0.9.1.tgz
+npm install --global .\steadyspec-0.9.2.tgz
 
 Set-Location D:\path\to\my-project
 steadyspec init --runtime codex --substrate docs --dry-run
@@ -639,7 +639,7 @@ top-level `update` or project-level `uninstall` command. See
 
 ## Stability
 
-`0.9.1` is a pre-1.0 source release. RED -> GREEN -> CLEAN,
+`0.9.2` is a pre-1.0 source release. RED -> GREEN -> CLEAN,
 candidate invalidation, Grounding v3, the
 assurance protocol, schemas, conformance catalog, and reference process remain
 bounded or experimental. They may change

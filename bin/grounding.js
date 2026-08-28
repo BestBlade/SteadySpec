@@ -874,7 +874,7 @@ function excludedObservationPath(relative, changeRelative) {
 
 function gitObservation(projectRoot, changeDir = null) {
   const commit = spawnSync("git", ["-C", projectRoot, "rev-parse", "HEAD"], { encoding: "utf8", windowsHide: true });
-  const status = spawnSync("git", ["-C", projectRoot, "status", "--porcelain=v1", "--untracked-files=all"], { encoding: "utf8", windowsHide: true });
+  const status = spawnSync("git", ["-c", "core.quotePath=false", "-C", projectRoot, "status", "--porcelain=v1", "--untracked-files=all"], { encoding: "utf8", windowsHide: true });
   if (commit.status !== 0 || status.status !== 0) return { mode: "filesystem", available: false, commit: null, dirtyPaths: [] };
   const changeRelative = changeDir ? path.relative(projectRoot, changeDir).replace(/\\/g, "/") : "";
   const dirtyPaths = [];

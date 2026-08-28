@@ -81,7 +81,7 @@ change incompatibly under a new `protocolVersion`.
 
 ## Source-only install
 
-SteadySpec `0.9.1` is a source-only pre-1.0 release and is **not published to
+SteadySpec `0.9.2` is a source-only pre-1.0 release and is **not published to
 the npm registry**. Do not run a
 registry install or `npx steadyspec`; an unqualified registry package is not a
 supported distribution of this project. Install only from the official source
@@ -99,7 +99,7 @@ git rev-parse HEAD
 node --version  # must be 18 or newer
 npm test        # direct CLI smoke only
 npm pack
-npm install --global .\steadyspec-0.9.1.tgz
+npm install --global .\steadyspec-0.9.2.tgz
 steadyspec --help
 ```
 

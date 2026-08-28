@@ -1,13 +1,13 @@
 {
   "name": "steadyspec",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "private": true,
   "description": "Source-distributed method for purpose-faithful delegation of software work to AI agents under retained external human accountability.",
   "bin": {
     "steadyspec": "bin/init.js"
   },
   "scripts": {
-    "test": "npm run smoke",
+    "test": "node --test test/candidate-unicode.test.js && npm run smoke",
     "smoke": "node bin/init.js --help"
   },
   "keywords": [

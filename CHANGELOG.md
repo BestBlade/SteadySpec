@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.2 (source release; non-ASCII Candidate path integrity)
+
+Candidate workspace observation now reads non-ASCII Git paths without Git's
+octal quote spelling. Declared Chinese and other non-ASCII paths therefore stay
+inside their exact recovery boundary during commit, invalidate, and restore.
+The fix is scoped to SteadySpec's Git invocation and does not change user or
+repository Git configuration. A real-CLI regression moves a tracked Chinese
+filename between two declared paths and commits the Candidate.
+
 ## 0.9.1 (source release; canonical-state and Technical Assurance correction)
 
 Passing Candidate snapshots now survive apply and verify. Explicit direction
