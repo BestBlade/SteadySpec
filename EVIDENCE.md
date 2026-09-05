@@ -2,6 +2,44 @@
 
 SteadySpec was built by applying the method to itself. This is the compressed record. The full self-governance trail lives in `.meta/` (gitignored, local-only).
 
+## 1.0.0-dev.1 — progress-preserving correction
+
+This local development candidate corrects operating rules and their executors;
+the versioned history below describes past behavior, not current requirements.
+`npm test` now executes behavior regressions, not only CLI help:
+
+Observed locally on Windows / Node 25.9.0: all 9 tests passed. The installer
+test was rerun after the final descriptor update and passed.
+
+- A real temporary Git repository runs a wrong candidate through rejection,
+  exact restoration, a correct existing-provider repair, Grounding reconciliation,
+  verify, archive checks, and terminal Candidate cleanup. Nonzero historical
+  counters pass; an unresolved current slice, invalid counter, or trust/archive
+  counter mismatch fails. Proof reaches the fixture's actual CLI entry point.
+- Shipped Apply functions exercise multiple diagnosed repairs, stalled or missing
+  observations, authority boundaries, and failed-to-passing evidence replacement
+  with history retained. All five Claude workflow scripts parse under their
+  host's async execution contract. This is not a live Claude-host run.
+- Actual optional Closure commands permit a second repair and import an Evaluator
+  fix request without automatic invalidation, retaining the original recovery
+  scope. A later binding violation restores the original bytes after multiple
+  repairs, not the latest repair baseline. Critic/Evaluator records are synthetic; review quality is
+  not tested. Actual Candidate commands preserve current and unrelated bytes on
+  start collision and out-of-bound commit rejection.
+- Fresh Codex and Claude installs in temporary directories receive the current
+  skill content and version, preserve user instructions, and do not enable
+  optional Closure or cross-review. No user project or global installation changes.
+
+An isolated Agent given only the revised router and apply primitive reused an
+existing price formatter, checked actual cart/receipt output, and preserved a
+user draft. A second request explicitly represented a maintained product: the
+Agent selected Level 1, changed only the requested empty-cart text, checked the
+affected behavior, and created no files. Two small runs are bounded behavioral
+evidence, not proof of general effectiveness, reduced tokens, or team readiness.
+
+No production migration, real JRPG change archive, live cross-model review, or
+cross-platform run was performed for this candidate. It is not published.
+
 ## v0.2-honest-tuning (failed)
 
 The first attempt at v0.2 tried to restructure all 13 SKILLs into a 5-section format with inline triggers. It failed for three reasons:

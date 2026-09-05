@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.0.0-dev.1 (development candidate; not published)
+
+- A recovered slice replaces its current failed evidence entry while retaining
+  the prior observation in the existing history. It no longer deadlocks on a
+  failed-to-passing merge or treats any existing evidence section as completion.
+
+- Ordinary maintained work defaults to the existing Level 1 path. The request
+  or issue can carry intent; missing governance artifacts do not trigger escalation.
+- Grounding verification separates historical question/rescue/reset telemetry
+  from unresolved current state. Corrected work can archive without erasing cost.
+- Local repairs and missing observations no longer imply directional failure.
+  Apply retains active work for diagnosis; only a disproved scope is restored.
+  Repeated unchanged failures stop a repair batch instead of restarting it.
+- Optional Closure permits diagnosed repairs within its retained recovery scope;
+  a second proof failure or Evaluator fix request no longer forces restoration.
+- Replaced conflicting workflow instructions in place and shortened their default
+  load. Installer instructions use the actual package version. Fixed pre-existing
+  JavaScript syntax errors in the propose/apply/verify Claude adapters.
+
+Product Contract v3, the five public verbs, authority boundaries, and current
+defect checks remain. This is an implementation/operating-rule correction, not a
+claim of general agent effectiveness or a stable 1.0 release. Existing telemetry
+needs no migration or deletion. See [EVIDENCE.md](EVIDENCE.md) for observed coverage.
+
 ## 0.9.2 (source release; non-ASCII Candidate path integrity)
 
 Candidate workspace observation now reads non-ASCII Git paths without Git's

@@ -8,9 +8,14 @@ SteadySpec 在人类仍承担外部现实责任的条件下治理 Agent 委托�
 应用这一目的。采用前读[产品目的与连续性合同](PRODUCT.md)和
 [SCOPE.md](SCOPE.md)。五个动词是当前规范手段，不是产品的最终目的。
 
-## 从规范生命周期开始
+## 从当前任务开始
 
-按后面的源码安装步骤初始化项目，然后让一个 change 依次通过：
+日常维护默认 Level 1：请求或已有 issue、实现、相关检查、简短结果。不强制创建
+proposal、Grounding 包、Candidate 快照、trust-checkpoint 或 archive。用户和项目
+明确指定的治理仍然适用；只有实际协调、数据/消费者、权限或不可逆风险才升级。
+缺文档或某次测试失败，应先调查，不自行升级流程。
+
+对于完整治理的 change，初始化项目后使用五个动词：
 
 ```text
 /steadyspec:explore
@@ -67,7 +72,7 @@ protocol/schema/conformance 在 1.0 前都是实验性表面，可能通过新�
 
 ## 安装
 
-`0.9.1` 是 1.0 前的源码发布，**没有发布到 npm registry**。
+`1.0.0-dev.1` 是仅源码的开发候选，**尚未发布，也没有发布到 npm registry**。
 不要运行 registry 安装，也不要使用 `npx steadyspec`。只从官方 GitHub
 仓库取得源码并固定到可信 commit，然后验证、打包并安装本地 tarball：
 
@@ -81,7 +86,7 @@ git rev-parse HEAD
 node --version  # 必须为 18 或更高
 npm test        # 只做 CLI 入口 smoke
 npm pack
-npm install --global .\steadyspec-0.9.1.tgz
+npm install --global .\steadyspec-1.0.0-dev.1.tgz
 steadyspec --help
 ```
 
@@ -102,7 +107,7 @@ SteadySpec 文件、runtime/substrate 冲突或需要 `--force` 时，必须停�
 
 ## apply 内部的自动 Candidate 恢复
 
-普通的 apply 委托默认使用粘性的 `auto`：切片之间或普通实现失败后不会再次询问
+完整治理的 apply 委托默认使用粘性的 `auto`：切片之间或普通实现失败后不会再次询问
 人。RED 之前，apply 会为每个已声明实现文件保存精确字节（包括原有脏字节）或
 “不存在”；本地事务位于 Git 忽略的
 `.steadyspec/runtime/candidate-recovery/`。
@@ -118,10 +123,11 @@ steadyspec candidate restore-change --change <change-path> --reason <direction-r
 steadyspec candidate finalize-change --change <original-change-path> --json
 ```
 
-`commit` 后的精确快照会保留到 verify。明确否定实现方向时，先用
-`restore-change` 回到基线再重新 propose；只有 archive 已终态成功后才运行
-`finalize-change`。安全恢复后，`attentionRequired=false` 表示 Agent 必须换一种策略继续，已委托 goal
-仍然有效。只有授权/结果变化、不可逆外部副作用或不安全字节边界才交给人。这个
+`commit` 后的精确快照会保留到 verify。局部缺陷、缺少观测或一次修复批次结束，
+不自动作废正确工作。方向确实被证伪时恢复对应切片；只有整项方向被否定才使用
+`restore-change`，只有 archive 已终态成功后才运行 `finalize-change`。安全恢复后，
+Agent 修正被证伪的假设继续，已委托 goal 仍然有效。只有授权/结果变化、不可逆
+外部副作用或不安全字节边界才交给人。这个
 事务只恢复已声明的本地文件字节，不撤销网络/数据库副作用，也不证明实现正确。
 
 ## 可选的 v0.6 verify 闭环
@@ -201,7 +207,10 @@ steadyspec closure --change <change> --restore-invalidated --reason "<Agent 恢�
 steadyspec closure --change <change> --reset --reason "<已恢复基线；开启新 lineage 的理由>" --json
 ```
 
-`auto` 也只能执行一次配置允许的低风险修正。范围变化、需求缩减、公共/安全/数据等高风险语义、proof 策略变化、证据缺口、环境失败、无法收敛和残余未知仍归人。`candidate-ready` 不是接受、合并、归档、发布或真理。v0.6 closure 的运行边界仍是 Windows 单用户；当前 v0.9 源码发布的有界结果见 [EVIDENCE.md](EVIDENCE.md)，它不替代端到端宿主执行、精确远端 SHA 的 Windows/Linux CI、tag、GitHub Release 或人的发布决定。
+`auto` 可在保留的恢复范围内继续经过诊断的修正。proof 失败或 Evaluator 要求修复，
+不再自动触发回滚。当前证据或结论仍不充分时不能声称完成；越权、不可逆副作用、
+无法安全辨认的字节和已约定资源耗尽才需要相应决策。`candidate-ready` 不授予接受、
+合并或发布权。Closure 当前仍是 Windows 单用户支持；证据边界见 [EVIDENCE.md](EVIDENCE.md)。
 
 ## 五个动词
 

@@ -1635,7 +1635,7 @@ let checkpoint = await agent(
       for the human to read all generated code.
    6. Risk routing review: pass/misclassified/blocked. Hard high-risk triggers
        from ARTIFACT_CONTRACT.md cannot be downgraded by Agent judgment and
-       remain must-read. `high` alone is not a pending user decision: reversible
+       remain must-read. "high" alone is not a pending user decision: reversible
        work explicitly covered by ready Delegated Decisions may remain
        Agent-owned. List a pending user decision only for user/shared ownership,
        an outcome/hard-constraint or undelegated acceptance/risk decision, or an

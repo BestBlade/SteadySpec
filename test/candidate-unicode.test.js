@@ -24,6 +24,7 @@ test("Candidate commits declared non-ASCII Git paths", (t) => {
   fs.mkdirSync(path.dirname(original), { recursive: true });
   fs.writeFileSync(path.join(change, "proposal.md"), "# Unicode path fixture\n");
   fs.writeFileSync(original, "legacy role\n");
+  fs.writeFileSync(path.join(project, "notes.md"), "user draft\n");
 
   run("git", ["init", "--quiet"], project);
   run("git", ["config", "user.email", "test@example.invalid"], project);
@@ -43,6 +44,24 @@ test("Candidate commits declared non-ASCII Git paths", (t) => {
 
   fs.mkdirSync(path.dirname(replacement), { recursive: true });
   fs.renameSync(original, replacement);
+
+  const attempt = (action, extra = []) => {
+    const result = spawnSync(process.execPath, [cli, 'candidate', action,
+      '--change', '.meta/changes/001-unicode-paths', '--slice', 'move-role', ...extra, '--json'],
+    { cwd: project, encoding: 'utf8', windowsHide: true });
+    assert.notEqual(result.status, 0);
+    return JSON.parse(result.stdout);
+  };
+  assert.equal(attempt('start', ['--path', 'gamespec/roles/agents/game-导航.md']).action, 'inspect-and-resume');
+  assert.equal(fs.readFileSync(replacement, 'utf8'), 'legacy role\n');
+  fs.writeFileSync(path.join(project, 'notes.md'), 'concurrent user edit\n');
+  const outsideBoundary = attempt('commit');
+  assert.equal(outsideBoundary.action, 'inspect-boundary');
+  assert.equal(outsideBoundary.status, 'active');
+  assert.equal(fs.readFileSync(path.join(project, 'notes.md'), 'utf8'), 'concurrent user edit\n');
+  assert.equal(fs.readFileSync(replacement, 'utf8'), 'legacy role\n');
+  // Simulate resolution of the concurrent edit within this disposable fixture.
+  fs.writeFileSync(path.join(project, 'notes.md'), 'user draft\n');
 
   const committed = JSON.parse(run(process.execPath, [
     cli, "candidate", "commit",

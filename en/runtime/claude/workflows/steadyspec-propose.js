@@ -1689,7 +1689,7 @@ const proposal = await agent(
      cannot be downgraded. They route to the user only when ownership is
      user/shared, they cross Authorized Outcome or Hard Constraints, they need
      undelegated acceptance/risk authority, or they create an irreversible
-     external effect. `high` alone does not manufacture a user decision.
+     external effect. "high" alone does not manufacture a user decision.
    - Low-risk agent-owned decisions may be collapsed in the attention report, but must remain in decisionLedger.
    - Open questions carry forward explicitly, not buried in confident prose.
    - If implementation tasks are included, write as VERTICAL SLICES (one slice = one provable behavior).

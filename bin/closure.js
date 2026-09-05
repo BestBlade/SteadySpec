@@ -870,7 +870,7 @@ function validateBuilderBefore(record, state, loaded, repo) {
     errors.push(...validateAutoRiskAssessment(record));
     for (const change of record.changes || []) {
       try {
-        if (isAutoProtectedPath(change.path)) errors.push(`auto Builder path is outside the one bounded repair candidate: ${normalizeRel(change.path)}`);
+        if (isAutoProtectedPath(change.path)) errors.push(`auto Builder path crosses a protected boundary: ${normalizeRel(change.path)}`);
       } catch (error) {
         // Path validation already reports the canonical error above.
       }
@@ -1115,9 +1115,9 @@ function evaluateWallClockLimit(state, config, now = Date.now()) {
 }
 
 function candidateBaselineManifest(state) {
-  return state.builder && state.builder.beforeManifest
-    ? state.builder.beforeManifest
-    : state.candidateManifest;
+  // Per-repair diff comparison advances; the manifest paired with retained
+  // recovery bytes does not. Older single-repair records use beforeManifest.
+  return state.builder?.recoveryManifest || state.builder?.beforeManifest || state.candidateManifest;
 }
 
 function invalidateCandidate(state, reason, details = {}) {
@@ -1189,7 +1189,7 @@ function ensureProofFailureFinding(state, config) {
     ],
     breakingScenario: "The candidate cannot satisfy its declared proof contract, and Builder authorization would otherwise have no open finding to reference.",
     alternative: "Classify timeout or process-launch errors as environment failures; ordinary unexpected exits remain candidate repair work.",
-    recommendedAction: `Record the one bounded Builder repair allowed for ${proof.policyId}, then rerun the complete bound proof set; another failure invalidates the candidate.`,
+    recommendedAction: `Investigate the observed failure of ${proof.policyId}, repair its cause within the declared boundary, then rerun affected proof. Repetition alone does not invalidate the direction.`,
     status: "open",
   };
   if (existing) Object.assign(existing, finding);
@@ -1338,12 +1338,23 @@ async function actionBuilderBefore(context, input) {
   if (errors.length) return { ...resultFromState(state), status: "invalid-builder-before", exitCode: 2, errors };
   const token = builderToken(state, record);
   let beforeSnapshot;
+  let recoveryManifest = state.candidateManifest;
   try {
-    beforeSnapshot = captureCandidateBaseline(
-      repo,
-      { changePath: state.change.path, sliceId: `closure-${state.lineageId}-${state.cycle}` },
-      record.changes.map((change) => normalizeRel(change.path)),
-    );
+    const retained = state.builder?.beforeSnapshot;
+    if (retained && !state.builder.snapshotFinalizedAt) {
+      const capturedPaths = new Set(retained.entries.map((entry) => entry.path));
+      if (record.changes.some((change) => !capturedPaths.has(normalizeRel(change.path)))) {
+        return resultFromState(state, { status: "invalid-builder-before", exitCode: 2, attentionRequired: false, recoveryOwner: "agent", errors: ["Repair expands beyond the retained recovery slice; reconcile the affected scope before editing. Current bytes were preserved."] });
+      }
+      beforeSnapshot = retained;
+      recoveryManifest = candidateBaselineManifest(state);
+    } else {
+      beforeSnapshot = captureCandidateBaseline(
+        repo,
+        { changePath: state.change.path, sliceId: `closure-${state.lineageId}-${state.cycle}` },
+        record.changes.map((change) => normalizeRel(change.path)),
+      );
+    }
   } catch (error) {
     return { ...resultFromState(state), status: "invalid-builder-before", exitCode: 2, attentionRequired: false, recoveryOwner: "agent", errors: [`Builder byte baseline could not be captured: ${error.message}`] };
   }
@@ -1356,6 +1367,7 @@ async function actionBuilderBefore(context, input) {
     riskClass: record.riskClass,
     riskAssessment: record.riskAssessment || null,
     beforeManifest: state.candidateManifest,
+    recoveryManifest,
     beforeSnapshot,
     invalidatedObservation: null,
     completionToken: token,
@@ -1547,7 +1559,6 @@ async function actionRunProofs(context, hooks = {}) {
     }
     if (result.timedOut || !expected.includes(result.status)) {
       const environmentFailure = result.timedOut || result.error;
-      const builderAlreadyUsed = state.completedSteps.includes(`builder:${state.cycle}`);
       if (environmentFailure) {
         state.state = "blocked-by-environment";
         state.nextAction = "inspect-proof-environment";
@@ -1560,18 +1571,11 @@ async function actionRunProofs(context, hooks = {}) {
           policySha256: state.candidateManifest.policies[id].sha256,
           proofIdentity: hashValue({ policyId: id, candidateFingerprint: state.candidateFingerprint, stdoutSha256: publicResult.stdoutSha256, stderrSha256: publicResult.stderrSha256, status: publicResult.status, timedOut: publicResult.timedOut, error: publicResult.error }),
         });
-      } else if (!builderAlreadyUsed) {
+      } else {
         state.state = "builder-required";
         const recovery = ensureProofFailureFinding(state, loaded.config);
         if (recovery.status !== "ready") throw new Error(`failed proof ${id} could not create a Builder finding (${recovery.status})`);
-        state.nextAction = "record-builder-before";
-      } else {
-        invalidateCandidate(state, "second-proof-failure", {
-          repo,
-          policyId: id,
-          observedCandidateFingerprint: state.candidateFingerprint,
-          proof: publicResult,
-        });
+        state.nextAction = "investigate-proof-failure";
       }
       writeJson(path.join(cycleDir(changeDir, state), "proofs.json"), state.proofs);
       writeState(changeDir, state);
@@ -1580,6 +1584,9 @@ async function actionRunProofs(context, hooks = {}) {
         exitCode: 2,
         failedPolicy: id,
         proof: publicResult,
+        autoRetry: false,
+        attentionRequired: false,
+        recoveryOwner: "agent",
       });
     }
     writeState(changeDir, state);
@@ -1783,13 +1790,9 @@ async function actionImportEvaluator(context, input) {
     state.nextAction = "human-trust-checkpoint";
     finalizeCandidateRecoverySnapshot(state, repo);
   } else if (evaluation.verdict === "fix-required") {
-    effectiveVerdict = "candidate-invalidated";
-    invalidateCandidate(state, "evaluator-fix-required", {
-      repo,
-      evaluatorVerdict: evaluation.verdict,
-      evaluatorVerdictReason: evaluation.verdictReason,
-      newFindingIds: (evaluation.newFindings || []).map((finding) => finding.findingId).filter(Boolean),
-    });
+    state.state = state.findings.some((finding) => ["open", "carried-forward"].includes(finding.status))
+      ? "builder-required" : "non-convergent";
+    state.nextAction = "investigate-evaluator-findings";
   } else {
     state.state = evaluation.verdict;
     state.nextAction = evaluation.verdict === "needs-user" ? "human-trust-decision" : evaluation.verdict === "blocked-by-environment" ? "repair-environment" : "inspect-progress-and-decide";
@@ -1802,6 +1805,7 @@ async function actionImportEvaluator(context, input) {
     verdictReason: evaluation.verdictReason,
     residualUnknowns: evaluation.residualUnknowns,
     wallClockLimit,
+    ...(evaluation.verdict === "fix-required" ? { autoRetry: false, attentionRequired: false, recoveryOwner: "agent" } : {}),
   });
 }
 

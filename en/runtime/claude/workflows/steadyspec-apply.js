@@ -19,6 +19,26 @@ export const meta = {
   ],
 }
 
+// BEGIN LOCAL REPAIR LOOP
+async function runLocalRepairs(initial, repair, maxAttempts = 3) {
+  let result = initial
+  const seen = new Set()
+  let attempts = 0
+  while (result?.proofResult === 'fail' && result.candidateDisposition === 'local-repair'
+    && !result.driftDetected && !result.reSliceNeeded && !result.externalSideEffects
+    && !['user', 'shared'].includes(result.recoveryOwner)) {
+    const observation = String(result.outputSummary || '').trim()
+    if (!observation || seen.has(observation)) return { result, stopReason: 'no-new-evidence', attempts }
+    if (attempts >= maxAttempts) return { result, stopReason: 'repair-batch-budget', attempts }
+    seen.add(observation)
+    const next = await repair(result, ++attempts)
+    if (!next) return { result, stopReason: 'repair-unobserved', attempts }
+    result = next
+  }
+  return { result, stopReason: null, attempts }
+}
+// END LOCAL REPAIR LOOP
+
 // === Schemas ===
 
 const EVIDENCE_SOURCE_SCHEMA = {
@@ -1072,6 +1092,8 @@ function mergeEvidenceDocument(view, newEntries, newDriftEvents, newReSliceEvent
     return { ok: false, changed: false, text: null, conflicts: [...conflicts, ...view.blockingErrors.map((reason) => ({ kind: "source-blocked", reason }))], view }
   }
   const slices = (view.slices || []).map((entry) => ({ ...entry }))
+  const supersededObservations = []
+  const incomingSlices = new Map()
   let changed = false
   const sliceFields = ["behavior", ...EVIDENCE_REQUIRED_FIELDS]
   for (const rawEntry of newEntries || []) {
@@ -1081,6 +1103,12 @@ function mergeEvidenceDocument(view, newEntries, newDriftEvents, newReSliceEvent
       conflicts.push({ kind: "slice-invalid", sliceIndex: entry.sliceIndex || "unknown" })
       continue
     }
+    const incoming = incomingSlices.get(entry.sliceIndex)
+    if (incoming && !evidenceObjectsEqual(incoming, entry, sliceFields)) {
+      conflicts.push({ kind: 'slice-conflict', sliceIndex: entry.sliceIndex })
+      continue
+    }
+    incomingSlices.set(entry.sliceIndex, entry)
     const existing = slices.find((candidate) => candidate.sliceIndex === entry.sliceIndex)
     if (!existing) {
       slices.push(entry)
@@ -1092,12 +1120,20 @@ function mergeEvidenceDocument(view, newEntries, newDriftEvents, newReSliceEvent
       if (evidenceObjectsEqual(existing, entry, stableFields) && legacyTechnicalGap && concreteUpgrade) {
         Object.assign(existing, entry)
         changed = true
+      } else if (existing.result !== 'pass' && existing.behavior === entry.behavior) {
+        // The slice is the current observation, not a permanent verdict on its
+        // first attempt. Preserve the superseded observation in the existing
+        // history carrier; do not keep it as another current failing slice.
+        supersededObservations.push({ timestamp: new Date().toISOString(), slice: entry.sliceIndex,
+          type: 'superseded-proof-observation', action: JSON.stringify(existing) })
+        Object.assign(existing, entry)
+        changed = true
       } else conflicts.push({ kind: "slice-conflict", sliceIndex: entry.sliceIndex })
     }
   }
   const drift = mergeEvidenceEvents(
     view.driftEvents || [],
-    newDriftEvents || [],
+    [...(newDriftEvents || []), ...supersededObservations],
     ["timestamp", "slice", "type", "action"],
     ["timestamp", "slice", "type"],
     conflicts,
@@ -1315,7 +1351,10 @@ const context = await agent(
       malformed or unsupported state is "invalid". Do not infer a clean state
       from a complete-looking evidence.md.
 
-   9. Mark each slice's status: "complete" if evidence exists for it, "in-progress" if evidence is partial, "pending" otherwise.
+   9. Mark a slice "complete" only when its current evidence passes and no
+      required reconciliation remains. Failed/blocked/drift observations mean
+      "in-progress", not complete merely because an evidence section exists.
+      With no implementation or observation yet, use "pending".
 
    10. List prior drift events from evidence.md (timestamp, slice, type, action taken).`,
   { label: 'gather-context', phase: 'Gather', schema: CHANGE_CONTEXT_SCHEMA }
@@ -1446,8 +1485,10 @@ if (context.groundingRequired && pendingSlices.length > 0) {
   if (context.groundingStateStatus === 'slice-active' || context.groundingStateStatus === 're-ground-required') {
     const activeSliceId = context.groundingActiveSliceId || `slice-${pendingSlices[0]?.index}`
     const candidateStatus = await runCandidateTransaction('status', activeIdentity.activeRoot, 'Slice', activeSliceId)
-    if (context.groundingStateStatus === 'slice-active' && candidateStatus.report?.status === 'committed') {
-      groundingCheckpoint = { resumedCommittedCandidate: true, candidate: candidateStatus.report, activeSliceId }
+    if (context.groundingStateStatus === 'slice-active' && ['active', 'committed'].includes(candidateStatus.report?.status)) {
+      const currentBinding = await runGroundingTransaction('check', activeIdentity.activeRoot, 'Slice')
+      if (!currentBinding.ok) return { error: 'active-candidate-binding-invalid', status: 'agent-recovery-required', attentionRequired: false, continuationOwner: 'agent', changeId, groundingReport: currentBinding.report, recommendedNext: 'Inspect the reported binding or path mismatch before any edit; preserve the current bytes.' }
+      groundingCheckpoint = { resumedCommittedCandidate: candidateStatus.report.status === 'committed', candidate: candidateStatus.report, activeSliceId }
     } else {
       const interrupted = await recoverCandidateTransaction(
         activeIdentity.activeRoot, 'Slice', activeSliceId,
@@ -1518,14 +1559,16 @@ for (let i = 0; i < pendingSlices.length && !continuation; i++) {
         steps that demonstrate the shortcut is rejected.
      6. Inspect the existing owner/provider/seam before choosing files. Classify
         the implementation as reuse, repair, extend, replace, or new. Name the
-        existing candidate, or use exact `none` only for new. `new` and `replace`
-        require a concrete reason why reuse/repair is insufficient; `replace`
+        existing candidate, or use exact "none" only for new. "new" and "replace"
+        require a concrete reason why reuse/repair is insufficient; "replace"
         must name every superseded path that the candidate will remove.
      7. The exact repository-relative implementation files this candidate may
         edit. Name files, not directories or globs; exclude proposal/evidence
         control artifacts.
-     8. One coherent candidate strategy. If prior invalidation events exist,
-        it must be directionally distinct from their recorded recovery action:
+     8. One coherent candidate strategy. Preserve valid owners and reusable work.
+        Change direction only when evidence refutes it, not because a prior
+        command failed or a repair budget ended. On active resume read the
+        existing grounding-slice-plan.json and keep its proof and paths fixed:
         ${JSON.stringify(context.priorDriftEvents || [])}
 
      A same-session unit test, fixture, schema check, or self-authored validator
@@ -1619,12 +1662,18 @@ for (let i = 0; i < pendingSlices.length && !continuation; i++) {
   }
   let resumedCommittedCandidate = groundingCheckpoint?.resumedCommittedCandidate === true
     && groundingCheckpoint.activeSliceId === groundingSliceId
+  let resumedActiveCandidate = false
   let candidateStatus = resumedCommittedCandidate
     ? { ok: true, report: groundingCheckpoint.candidate, errors: [] }
     : await runCandidateTransaction('status', activeIdentity.activeRoot, 'Slice', groundingSliceId)
   if (candidateStatus.report?.status === 'committed') {
     resumedCommittedCandidate = true
     candidatePaths = normalizedCandidatePaths(candidateStatus.report.paths)
+  } else if (candidateStatus.report?.status === 'active') {
+    resumedActiveCandidate = true
+    if (JSON.stringify(candidatePaths) !== JSON.stringify(normalizedCandidatePaths(candidateStatus.report.paths))) {
+      return { error: 'active-candidate-path-mismatch', status: 'agent-recovery-required', attentionRequired: false, continuationOwner: 'agent', changeId, recommendedNext: 'Reconcile the original active slice paths before editing; do not discard unrelated valid work.' }
+    }
   } else if (candidateStatus.report && !new Set(['absent', 'restored']).has(candidateStatus.report.status)) {
     const recovered = await recoverCandidateTransaction(
       activeIdentity.activeRoot, 'Slice', groundingSliceId,
@@ -1645,7 +1694,15 @@ for (let i = 0; i < pendingSlices.length && !continuation; i++) {
     && context.groundingStateStatus === 'reconciled'
 
   let slicePlan = null
-  if (context.groundingRequired && !resumedCommittedCandidate) {
+  if (context.groundingRequired && resumedActiveCandidate) {
+    slicePlan = await agent(`Read ${activeIdentity.activeRoot}/grounding-slice-plan.json without editing it. Return the exact JSON object.`,
+      { label: `resume-grounding-plan-${groundingSliceId}`, phase: 'Slice', schema: GROUNDING_SLICE_PLAN_SCHEMA })
+    if (!slicePlan || slicePlan.sliceId !== groundingSliceId || slicePlan.proofSignal !== proofDef.proofCommand
+      || JSON.stringify(normalizedImplementationDisposition(slicePlan.expectedSemanticDeltas?.implementationDisposition)) !== JSON.stringify(implementationDisposition)) {
+      return { error: 'active-candidate-proof-mismatch', status: 'agent-recovery-required', attentionRequired: false, continuationOwner: 'agent', changeId, recommendedNext: 'Use the existing bound proof and disposition. Investigate any genuine contract change before more edits; no rollback has been performed.' }
+    }
+  }
+  if (context.groundingRequired && !resumedCommittedCandidate && !resumedActiveCandidate) {
     slicePlan = await agent(
       `Prepare the exact machine slice plan for ${groundingSliceId} before any implementation or RED command.
 
@@ -1718,35 +1775,24 @@ ${planText}`,
     }
   }
 
-  if (!resumedCommittedCandidate) {
+  if (!resumedCommittedCandidate && !resumedActiveCandidate) {
     const startedCandidate = await runCandidateTransaction('start', activeIdentity.activeRoot, 'Slice', groundingSliceId, candidatePaths)
     if (!startedCandidate.ok) {
-      const recovered = await recoverCandidateTransaction(
-        activeIdentity.activeRoot, 'Slice', groundingSliceId,
-        'candidate-start-collision-invalidated-before-fresh-strategy',
-        context.groundingRequired, context.groundingRequired ? 'slice-active' : 'applying',
-      )
-      continuation = {
-        status: recovered.ok ? 'candidate-retry-ready' : recovered.attentionRequired ? 'needs-user' : 'agent-recovery-required',
-        attentionRequired: recovered.attentionRequired === true,
-        continuationOwner: recovered.attentionRequired === true ? 'human' : 'agent',
-        candidateRecovery: recovered,
-        recommendedNext: recovered.ok
-          ? `AUTO-CONTINUE /steadyspec:apply ${changeId}: start a fresh Candidate; do not patch the collided attempt.`
-          : 'Inspect the unsafe recovery boundary before overwrite.',
-      }
-      continue
+      return { status: 'candidate-investigation-required', changeId,
+        attentionRequired: false, continuationOwner: 'agent', candidateRetained: true, autoRetry: false,
+        candidateReport: startedCandidate.report,
+        recommendedNext: 'Inspect the existing transaction or failed start. Resume valid bound work; a start failure does not establish that its direction is wrong.' }
     }
   } else {
-    log(`Slice ${slice.index}: resuming a committed Candidate for proof/evidence reconciliation; no implementation edits are allowed.`)
+    log(`Slice ${slice.index}: resuming ${resumedCommittedCandidate ? 'committed work for observation only' : 'active work within its original boundary'}.`)
   }
 
-  // Step 2: RED — run proof BEFORE any code change to confirm it fails
-  const redCheck = resumedCommittedCandidate ? {
-    proofRan: false, actualOutput: 'Committed Candidate resume skips RED and verifies the bound behavior directly.',
-    wasRed: true, redDetail: 'resume-committed-candidate', unexpectedPass: false,
+  // Step 2: observe the baseline. Existing correct behavior needs no manufactured RED.
+  const redCheck = resumedCommittedCandidate || resumedActiveCandidate ? {
+    proofRan: false, actualOutput: 'Resume checks current behavior; it does not recreate or claim a new RED baseline.',
+    wasRed: true, redDetail: 'resume-existing-candidate', unexpectedPass: false,
   } : await agent(
-    `Run the proof signal BEFORE making any code changes. The proof MUST fail — this is the RED state.
+    `Run the proof signal BEFORE making any code changes. Observe whether it fails or already passes; do not manufacture RED.
 
      PROOF COMMAND: ${proofDef.proofCommand}
      EXPECTED RED STATE: ${proofDef.expectedRed || 'Proof should fail because the implementation does not exist yet.'}
@@ -1768,64 +1814,25 @@ ${planText}`,
     }}
   )
 
-  if (!redCheck) {
-    log(`Slice ${slice.index}: RED check failed to execute — restoring Candidate`)
-    sliceResults.push({ sliceIndex: slice.index, behavior: slice.behavior, proofResult: 'blocked', outputSummary: 'RED check failed' })
-    const recovered = await recoverCandidateTransaction(activeIdentity.activeRoot, 'Slice', groundingSliceId, 'red-proof-execution-failed', context.groundingRequired, context.groundingRequired ? 'slice-active' : 'applying')
-    continuation = {
-      status: recovered.ok ? 'proof-redefinition-ready' : recovered.attentionRequired ? 'needs-user' : 'agent-recovery-required',
-      attentionRequired: recovered.attentionRequired === true, continuationOwner: recovered.attentionRequired === true ? 'human' : 'agent',
-      candidateRecovery: recovered,
-      recommendedNext: recovered.ok ? `AUTO-CONTINUE /steadyspec:apply ${changeId}: repair the proof execution path and start a fresh Candidate.` : 'Inspect the unsafe recovery boundary.',
-    }
-    continue
+  if (!redCheck || (!resumedCommittedCandidate && !resumedActiveCandidate && redCheck.proofRan !== true)
+    || (!redCheck.wasRed && !redCheck.unexpectedPass)) {
+    return { status: 'candidate-investigation-required', changeId,
+      attentionRequired: false, continuationOwner: 'agent', candidateRetained: true, autoRetry: false,
+      observation: redCheck?.actualOutput || 'Baseline observation unavailable.',
+      recommendedNext: 'Diagnose the missing or inconclusive baseline observation before implementation. Preserve the transaction; no semantic rejection has been established.' }
   }
-
-  if (redCheck.unexpectedPass) {
-    log(`Slice ${slice.index}: unexpected GREEN — stop before implementation; the slice is redundant or the proof is mis-specified.`)
-    sliceResults.push({
-      sliceIndex: slice.index,
-      behavior: slice.behavior,
-      proofSignal: proofDef.proofSignal,
-      proofCommand: proofDef.proofCommand,
-      proofResult: 'blocked',
-      outputSummary: 'Unexpected GREEN before implementation; re-scope the slice or correct the proof without accommodating a candidate.',
-      coverageLimit: proofDef.coverageLimit,
-    })
-    const recovered = await recoverCandidateTransaction(activeIdentity.activeRoot, 'Slice', groundingSliceId, 'unexpected-green-before-implementation', context.groundingRequired, context.groundingRequired ? 'slice-active' : 'applying')
-    continuation = {
-      status: recovered.ok ? 'proof-redefinition-ready' : recovered.attentionRequired ? 'needs-user' : 'agent-recovery-required',
-      attentionRequired: recovered.attentionRequired === true, continuationOwner: recovered.attentionRequired === true ? 'human' : 'agent',
-      candidateRecovery: recovered,
-      recommendedNext: recovered.ok ? `AUTO-CONTINUE ${changeId}: determine whether the slice is already satisfied or bind a proof that can establish RED; do not ask the user to debug the proof.` : 'Inspect the unsafe recovery boundary.',
-    }
-    continue
-  } else if (!redCheck.wasRed) {
-    log(`Slice ${slice.index}: RED check inconclusive — stop before implementation.`)
-    sliceResults.push({
-      sliceIndex: slice.index,
-      behavior: slice.behavior,
-      proofSignal: proofDef.proofSignal,
-      proofCommand: proofDef.proofCommand,
-      proofResult: 'blocked',
-      outputSummary: 'RED baseline was inconclusive; implementation did not start.',
-      coverageLimit: proofDef.coverageLimit,
-    })
-    const recovered = await recoverCandidateTransaction(activeIdentity.activeRoot, 'Slice', groundingSliceId, 'red-baseline-inconclusive', context.groundingRequired, context.groundingRequired ? 'slice-active' : 'applying')
-    continuation = {
-      status: recovered.ok ? 'proof-redefinition-ready' : recovered.attentionRequired ? 'needs-user' : 'agent-recovery-required',
-      attentionRequired: recovered.attentionRequired === true, continuationOwner: recovered.attentionRequired === true ? 'human' : 'agent',
-      candidateRecovery: recovered,
-      recommendedNext: recovered.ok ? `AUTO-CONTINUE /steadyspec:apply ${changeId}: repair the inconclusive proof baseline and use a fresh Candidate.` : 'Inspect the unsafe recovery boundary.',
-    }
-    continue
+  const observeOnly = resumedCommittedCandidate || redCheck.unexpectedPass === true
+  if (observeOnly) {
+    log(`Slice ${slice.index}: inspect existing behavior and proof adequacy without editing.`)
+  } else if (resumedActiveCandidate) {
+    log(`Slice ${slice.index}: resume current work; no new RED observation claimed.`)
   } else {
     log(`Slice ${slice.index}: RED confirmed — ${redCheck.redDetail}`)
   }
 
-  // Step 3: GREEN — one coherent candidate attempt, then at most one local repair.
-  let impl = resumedCommittedCandidate ? await agent(
-    `Resume the already committed Candidate without editing any file.
+  // Step 3: GREEN — coherent implementation, then evidence-led local repair.
+  let impl = observeOnly ? await agent(
+    `Verify the existing behavior without editing any file. ${resumedCommittedCandidate ? 'This Candidate is already committed.' : 'The baseline already passes; determine whether the requirement is actually satisfied.'}
 
      SLICE: ${slice.behavior}
      EXACT PROOF COMMAND: ${proofDef.proofCommand}
@@ -1833,11 +1840,13 @@ ${planText}`,
      DECLARED CANDIDATE PATHS: ${candidatePaths.join(', ')}
      IMPLEMENTATION DISPOSITION: ${JSON.stringify(implementationDisposition)}
 
-     Inspect the current diff for one authoritative path, run the exact proof
-     once, and run the exact wrong-shortcut check once. Return pass only if the
+     Inspect the implementation and current diff for one authoritative path.
+     Reuse the baseline output when it is fresh and unchanged; otherwise run the
+     exact proof once. Run the wrong-shortcut check once. Return pass only if the
      proof passes, the wrong shortcut is observably rejected, target/proof/coverage
      are unchanged, and no superseded or parallel path remains. Otherwise report
-     drift with candidateDisposition="invalidate". externalSideEffects=true
+     the concrete defect or observation gap; do not infer directional drift
+     merely from a failed command. externalSideEffects=true
      only when an external effect remains irreversible, cannot be safely
      reverted by the Agent, or needs external authority; reversible external
      mechanics stay Agent-owned after cleanup. recoveryOwner is user/shared
@@ -1888,7 +1897,7 @@ ${planText}`,
         Constraints, and ready Delegated Decisions is high-risk-visible but
         reSliceOwner="agent". Use user/shared only for authorized scope/outcome,
         an acceptance claim or policy outside delegation, risk authority, or an
-        irreversible effect. `high` alone does not require a user prompt.
+        irreversible effect. "high" alone does not require a user prompt.
      8. Do not change the bound target, proof command, expected result, or
         coverage claim to accommodate the implementation.
      9. A complete-looking evidence packet is not permission to add a parallel
@@ -1912,39 +1921,35 @@ ${planText}`,
      owner, data model, interface, compatibility premise, target, and proof and
      adds no persistent or parallel path. Otherwise report drift and
      candidateDisposition="invalidate". Do not patch a failed attempt inside
-     this call. For every invalidation, freshCandidateStrategy must name a
-     directionally distinct rebuild strategy, not another patch to this attempt.`,
+     this call. On resume inspect the current diff and bound proof first; keep
+     correct work. freshCandidateStrategy replaces only the disproved assumption
+     and its dependent implementation, not unrelated valid code.`,
     { label: `slice-${slice.index}-implement`, phase: 'Slice', schema: SLICE_RESULT_SCHEMA }
   )
 
   if (!impl) {
-    log(`Slice ${slice.index}: implementation agent failed — candidate invalidated`)
-    impl = {
-      sliceIndex: slice.index,
-      behavior: slice.behavior,
-      proofSignal: proofDef.proofSignal,
-      proofCommand: proofDef.proofCommand,
-      proofResult: 'drift',
-      outputSummary: 'Candidate invalidated: implementation attempt could not be observed.',
-      coverageLimit: proofDef.coverageLimit,
-      driftDetected: true,
-      driftDetail: 'Implementation attempt could not be observed.',
-      candidateDisposition: 'invalidate',
-      externalSideEffects: false,
-      externalSideEffectDetail: 'none observed',
-      recoveryOwner: 'agent',
-      freshCandidateStrategy: 'Re-read the real entry point and rebuild from the restored baseline without reusing the unobserved attempt.',
-      wrongShortcutRejected: false,
-      wrongShortcutObservation: 'Implementation attempt could not be observed.',
-    }
+    return { status: 'candidate-investigation-required', changeId, candidateRetained: true,
+      attentionRequired: false, continuationOwner: 'agent', autoRetry: false,
+      recommendedNext: 'Inspect the current diff and bound proof after the missing implementation response. Preserve valid work; do not infer directional failure or repeat the implementation blindly.' }
+  }
+  if (impl.externalSideEffects === true || ['user', 'shared'].includes(impl.recoveryOwner)) {
+    return { status: 'needs-user', changeId, candidateRetained: true, attentionRequired: true,
+      continuationOwner: 'human', recommendedNext: impl.externalSideEffectDetail || 'Resolve the reported authority or irreversible-effect boundary before further edits.' }
+  }
+  if (observeOnly && (impl.proofResult !== 'pass' || impl.driftDetected || impl.reSliceNeeded
+    || impl.candidateDisposition === 'invalidate' || impl.proofCommand !== proofDef.proofCommand
+    || impl.wrongShortcutRejected !== true || unobservedWrongShortcutValue(impl.wrongShortcutObservation))) {
+    return { status: 'candidate-investigation-required', changeId, candidateRetained: true,
+      attentionRequired: false, continuationOwner: 'agent', autoRetry: false,
+      observation: impl.outputSummary,
+      recommendedNext: 'Diagnose whether existing behavior, the proof, or its observation is wrong before choosing a correction. A passing baseline is not a reason to implement a duplicate or manufacture RED.' }
   }
 
-  // Step 3: Handle one bounded local repair. Directional correction invalidates
-  // the candidate; apply never edits proposal or proof to save implementation.
-  if (!resumedCommittedCandidate && !impl.driftDetected && !impl.reSliceNeeded && impl.proofResult === 'fail' && impl.candidateDisposition === 'local-repair') {
-    log(`Slice ${slice.index}: one local repair allowed; a second failure invalidates the candidate.`)
-    impl = await agent(
-      `Make exactly one local repair to the current slice candidate, then run the exact bound proof and wrong-shortcut check once each.
+  // A batch budget yields control; it never means the implementation is wrong.
+  const repairRun = await runLocalRepairs(impl, async (failure) => {
+    log(`Slice ${slice.index}: investigate the observed local defect and repair its cause.`)
+    return agent(
+      `Diagnose and repair the current local defect, then run the affected bound checks.
 
        BOUND TARGET: ${context.delegationBoundary.authorizedOutcome}
        HARD CONSTRAINTS: ${(context.delegationBoundary.hardConstraints || []).join('; ') || 'None recorded'}
@@ -1952,7 +1957,7 @@ ${planText}`,
        EXACT PROOF COMMAND: ${proofDef.proofCommand}
        EXACT WRONG-SHORTCUT CHECK: ${proofDef.wrongShortcutCheck}
        IMPLEMENTATION DISPOSITION: ${JSON.stringify(implementationDisposition)}
-       FIRST ATTEMPT FAILURE: ${impl.outputSummary || 'No summary recorded.'}
+       OBSERVED FAILURE: ${failure.outputSummary || 'No summary recorded.'}
 
        A local repair may correct a typo, branch condition, or equally local
        defect only when owner, data model, public/internal interface,
@@ -1961,31 +1966,35 @@ ${planText}`,
        document, or persistent state is introduced. Do not edit proposal or
        redefine proof. If those conditions do not hold, make no further edits
        and return driftDetected=true, candidateDisposition="invalidate".
-       This is the only repair attempt. If the proof still fails or the wrong
-       shortcut is accepted, stop and
-       return candidateDisposition="invalidate". Report external side effects,
-       recovery ownership, and a directionally distinct freshCandidateStrategy;
-       ordinary repository/proof failures remain Agent-owned.`,
+       Report the actual failing observation in outputSummary, preserving it
+       verbatim when unchanged. Another local defect may remain local-repair;
+       repeated failure alone is not directional drift. If diagnosis has not
+       advanced, stop editing and return blocked; do not add compensating layers.
+       Report a disproved direction as invalidate and preserve valid work
+       outside its affected slice. Ordinary investigation is Agent-owned.`,
       { label: `slice-${slice.index}-local-repair`, phase: 'Slice', schema: SLICE_RESULT_SCHEMA },
     )
-    if (!impl) {
-      impl = {
-        sliceIndex: slice.index,
-        behavior: slice.behavior,
-        proofCommand: proofDef.proofCommand,
-        proofResult: 'blocked',
-        outputSummary: 'Local repair agent failed.',
-        candidateDisposition: 'invalidate',
-        driftDetected: true,
-        driftDetail: 'Local repair could not be observed.',
-        externalSideEffects: false,
-        externalSideEffectDetail: 'none observed',
-        recoveryOwner: 'agent',
-        freshCandidateStrategy: 'Restore, re-read the failing branch from its owner, and rebuild the slice without the failed local repair.',
-        wrongShortcutRejected: false,
-        wrongShortcutObservation: 'Local repair could not be observed.',
-      }
+  }, resumedCommittedCandidate ? 0 : 3)
+  impl = repairRun.result
+  if (impl.externalSideEffects === true || ['user', 'shared'].includes(impl.recoveryOwner)
+    || (impl.reSliceNeeded && ['user', 'shared'].includes(impl.reSliceOwner))) {
+    return { status: 'needs-user', changeId, candidateRetained: true, attentionRequired: true,
+      continuationOwner: 'human', recommendedNext: impl.externalSideEffectDetail || impl.reSliceImpact
+        || 'Resolve the authority or irreversible-effect boundary discovered during repair before further edits.' }
+  }
+
+  if (impl.proofResult !== 'pass' && !impl.driftDetected && !impl.reSliceNeeded
+    && impl.candidateDisposition !== 'invalidate') {
+    sliceResults.push({ sliceIndex: slice.index, behavior: slice.behavior, proofCommand: proofDef.proofCommand,
+      proofResult: 'blocked', outputSummary: impl.outputSummary, coverageLimit: proofDef.coverageLimit })
+    const attentionRequired = impl.externalSideEffects === true || ['user', 'shared'].includes(impl.recoveryOwner)
+    continuation = {
+      status: 'candidate-investigation-required', attentionRequired, continuationOwner: attentionRequired ? 'human' : 'agent',
+      autoRetry: false, candidateRetained: true, reason: repairRun.stopReason || 'proof-incomplete',
+      recommendedNext: attentionRequired ? 'Resolve the recorded authority or irreversible-effect boundary.'
+        : 'Preserve the current candidate. Investigate the observed failure before another edit; resume with new evidence, not by repeating this workflow or resetting its baseline.',
     }
+    continue
   }
 
   let candidateInvalid = impl.proofResult !== 'pass'
@@ -2035,9 +2044,9 @@ ${planText}`,
   }
 
   // Step 4: CLEAN — completion is a coherent end state, not merely GREEN.
-  if (!candidateInvalid && !resumedCommittedCandidate) {
+  if (!candidateInvalid && !observeOnly) {
     const cleanResult = await agent(
-      `CLEAN the current slice candidate, then run the exact bound proof and wrong-shortcut check again.
+      `Inspect the current slice for CLEAN completion. Recheck behavior only if cleanup changes a relevant input.
 
        BOUND TARGET: ${context.delegationBoundary.authorizedOutcome}
        HARD CONSTRAINTS: ${(context.delegationBoundary.hardConstraints || []).join('; ') || 'None recorded'}
@@ -2057,12 +2066,15 @@ ${planText}`,
        not silently preserve a discovered equivalent provider. Do not create a
        new abstraction to perform cleanup. Do not change proposal, target,
        proof command, wrong-shortcut check, expected result, or coverage claim.
-       Re-run the exact proof and wrong-shortcut check after cleanup.
+       Re-run the exact proof and wrong-shortcut check after relevant cleanup.
+       If nothing relevant changed, reuse these fresh observations:
+       ${JSON.stringify({ proofResult: impl.proofResult, proofCommand: impl.proofCommand, outputSummary: impl.outputSummary, wrongShortcutRejected: impl.wrongShortcutRejected, wrongShortcutObservation: impl.wrongShortcutObservation })}
 
        clean=true only when target and proof are unchanged, one authoritative
        path remains, no unplanned persistent concept remains, and the exact
        proof passes and the wrong shortcut is observably rejected. Empty removed[] is valid when inspection finds nothing to
-       delete. Any blocker invalidates the candidate; do not patch around it.`,
+       delete. Distinguish an actual semantic conflict from a local defect or
+       unavailable observation; only the former establishes directional drift.`,
       { label: `slice-${slice.index}-clean`, phase: 'Slice', schema: SLICE_CLEAN_SCHEMA },
     )
     const cleanPassed = cleanResult
@@ -2076,6 +2088,14 @@ ${planText}`,
       && cleanResult.wrongShortcutRejected === true
       && !unobservedWrongShortcutValue(cleanResult.wrongShortcutObservation)
     if (!cleanPassed) {
+      const semanticFailure = cleanResult && (cleanResult.targetUnchanged === false
+        || cleanResult.proofUnchanged === false || cleanResult.oneAuthoritativePath === false
+        || cleanResult.noUnplannedPersistentConcepts === false)
+      if (!semanticFailure) return {
+        status: 'candidate-investigation-required', attentionRequired: false, continuationOwner: 'agent',
+        changeId, candidateRetained: true, autoRetry: false,
+        recommendedNext: 'Inspect the incomplete CLEAN observation or failing check. Preserve correct work; do not infer a rejected direction from an unavailable observation.',
+      }
       const reason = cleanResult?.blockers?.join('; ')
         || cleanResult?.outputSummary
         || 'CLEAN result was missing or incomplete.'
@@ -2109,21 +2129,11 @@ ${planText}`,
     candidateCommit = await runCandidateTransaction('commit', activeIdentity.activeRoot, 'Slice', groundingSliceId)
     if (!candidateCommit.ok) {
       const reason = candidateCommit.report?.errors?.join('; ') || candidateCommit.errors.join('; ') || 'Candidate boundary commit failed.'
-      candidateInvalid = true
-      impl.proofResult = 'drift'
-      impl.driftDetected = true
-      impl.driftDetail = reason
-      impl.outputSummary = `Candidate invalidated at transaction commit: ${reason}`
-      impl.candidateDisposition = 'invalidate'
-      impl.recoveryOwner = candidateCommit.report?.attentionRequired === true ? 'shared' : 'agent'
-      impl.freshCandidateStrategy = impl.freshCandidateStrategy || 'Restore the exact declared paths, correct the edit boundary, and rebuild without adopting out-of-bound bytes.'
-      driftEvents.push({
-        slice: slice.index,
-        type: 'candidate-invalidated',
-        detail: reason,
-        action: `restore-pre-slice-baseline-and-rebuild:${impl.freshCandidateStrategy}; candidate-boundary-failed`,
-        timestamp: new Date().toISOString().slice(0, 19).replace('T', ' '),
-      })
+      return { status: 'candidate-boundary-check-required', changeId, candidateRetained: true,
+        attentionRequired: candidateCommit.report?.attentionRequired === true,
+        continuationOwner: candidateCommit.report?.attentionRequired === true ? 'human' : 'agent',
+        candidateReport: candidateCommit.report, reason,
+        recommendedNext: 'Inspect the concrete boundary mismatch. Repair a parser or observation failure without rebuilding valid code; resolve unexpected ownership before changing bytes. Completion remains unclaimed.' }
     } else {
       committedCandidateSlices.add(groundingSliceId)
     }

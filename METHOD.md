@@ -251,18 +251,18 @@ Before agreement:
 
 ### Mechanism
 
-Produce one minimal unit as RED -> GREEN -> CLEAN: bind a credible observable
-check and a plausible wrong-shortcut rejection, inspect the existing carrier
-and choose `reuse|repair|extend|replace|new`, build one coherent candidate,
-remove superseded paths, rerun both checks, and only then record completion. If the output reveals the intent or
-proof was wrong, invalidate the candidate and restore its baseline before
-revising intent; do not widen intent to preserve implementation.
+Produce a coherent unit with nearby checks: inspect the existing carrier,
+choose reuse/repair before new ownership, and use evidence that distinguishes
+the requested behavior from a plausible wrong implementation. Remove superseded
+paths and contradictory current-state text. Rerun checks affected by the edits;
+reuse fresh evidence otherwise. Do not widen intent to preserve a failed idea.
+Correct the wrong semantic unit and its dependencies, retaining valid work.
 
 This prevents execution drift: production changes the target, but the record still claims the original target was followed.
 
 ### Example In Software SDD
 
-`steadyspec-apply` first prepares a machine-bound checkpoint that preserves the
+For full governed Level 2-3 work, `steadyspec-apply` prepares a machine-bound checkpoint that preserves the
 current dirty-work inventory. Before each consequential slice it binds a
 schema-v2 `grounding-slice-plan.json` with a source-backed implementation
 disposition, then builds one coherent implementation, runs the
@@ -286,31 +286,45 @@ During production:
    candidate, no unplanned persistent concept.
 6. Compare the actual changed surface with the grounded slice plan; do not let
    a complete-looking evidence record launder an unplanned structure.
-7. Allow at most one strictly local repair. A directional correction or second
-   failure invalidates the candidate; restore the baseline and rebuild.
-8. Keep a CLEAN Candidate recoverable through verify. Finalize it only after
-   terminal archive; explicit rejection restores the whole change before a
-   rewritten proposal starts a fresh direction.
+7. Repair while diagnosis advances and the direction remains valid. A repeated
+   failure or an exhausted execution budget pauses the loop, not the validity
+   of all current work. Investigate instead of repeating unchanged actions.
+8. In the governed path, retain exact recovery through verify and finalize after
+   archive. Restore the affected invalidated slice; restore a whole change only
+   when its whole direction is rejected. Preserve unrelated accepted slices.
 
 ### Composition Rule
 
-The older mechanisms remain useful inside this lifecycle, but none of them owns
-the right to keep a failed candidate alive. Grounding binds responsibility and
-planned structure before edits. Cross-review and Critic contribute findings.
-Closure may execute the one bounded local repair and bind its proof/Evaluator
-evidence. Assurance invalidates downstream claims when a binding changes. A
-finding, human decision, fresh hash, or more complete record may change what is
-known; it cannot authorize patching the same invalidated candidate. Restore its
-baseline first, then either reuse the unchanged target for a fresh candidate or
-revise the target through propose.
+Grounding binds consequential structure; cross-review and Critic contribute
+findings; optional Closure supports bounded repairs and proof/Evaluator binding.
+Assurance invalidates downstream claims when their basis changes. None of these
+mechanisms can make wrong behavior correct, but neither should one manufacture
+a permanent failure from historical correction cost. A failed observation is
+not automatically an invalid implementation. A refuted direction requires
+semantic replacement; a local defect or checker defect calls for diagnosis and
+repair within authority. Do not create an exception layer around an obsolete
+rule when the rule itself must be corrected.
 
 Invalidating a candidate rejects one attempted means; it does not cancel the
 authorized outcome. When exact local bytes can be restored safely, restoration,
-proof repair, repository investigation, and a directionally distinct rebuild
+proof repair, repository investigation, and replacement of the disproved direction
 remain Agent-owned and continue without another human prompt. Human attention
 is reserved for changing the outcome or hard constraints, exercising authority,
 accepting irreversible external effects, or resolving bytes that cannot be
 distinguished without risking someone else's work.
+
+### Progress and process cost
+
+Ordinary maintained work defaults to a light task-and-proof path. The request or
+existing issue may carry intent; full change packets are conditional on actual
+coordination, authority, or irreversible risk. Project size, missing paperwork,
+and a failed test do not alone justify escalation. Respect explicit project policy.
+
+Each additional check, backup, document, or review needs a concrete failure it
+addresses and a result that could change the next decision. This is a selection
+criterion, not another form. Prefer existing mechanisms. Stop process work when
+the requested outcome and proportionate evidence are sufficient. Report genuine
+remaining risks rather than manufacturing more tasks to appear cautious.
 
 ## 5. Output-Vs-Intent Review
 

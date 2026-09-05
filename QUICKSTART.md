@@ -11,10 +11,15 @@ The current software reference architecture applies that purpose through
 before adopting. The five verbs are current normative means, not the product's
 ultimate purpose.
 
-## Start with the canonical lifecycle
+## Start with the task
 
-Install the source package as described below, initialize one project, and use
-the five verbs as the change moves:
+For ordinary maintained work, use Level 1: the request or existing issue, the
+implementation, a relevant check, and a concise result. No formal change packet
+or archive is required. Respect explicit project policy. Escalate for a concrete
+coordination, authority, data/consumer, or irreversible-risk obligation, not
+because a document is missing or a test failed.
+
+For a full governed change, initialize the project and use the five verbs:
 
 ```text
 /steadyspec:explore
@@ -81,7 +86,7 @@ change incompatibly under a new `protocolVersion`.
 
 ## Source-only install
 
-SteadySpec `0.9.2` is a source-only pre-1.0 release and is **not published to
+SteadySpec `1.0.0-dev.1` is a source-only development candidate and is **not published to
 the npm registry**. Do not run a
 registry install or `npx steadyspec`; an unqualified registry package is not a
 supported distribution of this project. Install only from the official source
@@ -97,9 +102,9 @@ git remote get-url origin
 git rev-parse HEAD
 
 node --version  # must be 18 or newer
-npm test        # direct CLI smoke only
+npm test        # scoped behavior regressions
 npm pack
-npm install --global .\steadyspec-0.9.2.tgz
+npm install --global .\steadyspec-1.0.0-dev.1.tgz
 steadyspec --help
 ```
 
@@ -145,10 +150,11 @@ steadyspec candidate restore-change --change <change-path> --reason <direction-r
 steadyspec candidate finalize-change --change <original-change-path> --json
 ```
 
-`commit` keeps the exact snapshot through verify. An explicit direction
-rejection uses `restore-change` before re-propose; `finalize-change` runs only
-after terminal archive. After safe restoration, `attentionRequired=false` means the Agent rebuilds with
-a distinct strategy and the delegated goal remains active. Human attention is
+`commit` keeps the exact snapshot through verify. Whole-direction rejection
+uses `restore-change`; local findings use the affected slice. `finalize-change`
+runs only after terminal archive. Failed observations and repair budgets do not
+invalidate otherwise valid work. After safe recovery the delegated goal remains
+active and correct reusable work is retained. Human attention is
 required only for authority/outcome changes, irreversible external effects, or
 an unsafe byte boundary. This transaction restores declared local file bytes;
 it does not undo network/database effects or prove the implementation correct.
@@ -245,8 +251,8 @@ steadyspec closure --change <change> --restore-invalidated --reason "<agent reco
 steadyspec closure --change <change> --reset --reason "<baseline restored; new lineage reason>" --json
 ```
 
-`auto` mode may perform one low-risk repair turn and automatically restores a
-failed Candidate before starting a fresh lineage; it does not authorize
+`auto` mode may route diagnosed repairs inside the retained recovery scope.
+Failed proof alone does not invalidate or restore the Candidate. It does not authorize
 requirement narrowing, proof-strategy changes, public/high-risk semantics,
 acceptance, merge, or release. Every `candidate-ready` verdict remains bounded
 machine evidence for human audit, with context limits and residual unknowns.

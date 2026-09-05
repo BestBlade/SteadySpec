@@ -9,8 +9,9 @@ Method link: This skill adapts the portable method in [METHOD.md](../../../METHO
 
 Use when the user wants to start, adapt, or run a change workflow where implementation must preserve intent and completion must be backed by evidence.
 
-1. Assess project risk and choose a level using [adoption-guide.md](references/adoption-guide.md).
-   Do not install heavier governance than the project can sustain.
+1. Assess the current task using [adoption-guide.md](references/adoption-guide.md).
+   Default ordinary maintained work to Level 1, respecting explicit project
+   policy. Project size and missing artifacts alone do not raise the level.
 2. Keep the SDD/TDD boundary clear using [method-and-execution.md](references/method-and-execution.md).
    Tests, diagnosis, and prototypes produce evidence; they do not replace recorded intent.
 3. Bind to the available substrate using [substrates.md](references/substrates.md): none, OpenSpec, or existing docs/issues.

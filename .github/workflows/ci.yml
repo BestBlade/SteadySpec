@@ -23,13 +23,15 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
-      - name: Direct CLI smoke
+      - name: Behavioral regression tests
         run: npm test
 
       - name: Retained runtime syntax
         shell: pwsh
         run: |
-          $files = @(Get-ChildItem bin,en/runtime -Recurse -File -Filter *.js)
+          # Claude workflows use host-provided top-level await/exports, not
+          # Node CommonJS. Their actual host parse contract is tested by npm test.
+          $files = @(Get-ChildItem bin,en/runtime -Recurse -File -Filter *.js | Where-Object { $_.FullName -notmatch '[\\/]claude[\\/]workflows[\\/]' })
           foreach ($file in $files) {
             node --check $file.FullName
             if ($LASTEXITCODE -ne 0) { throw "Syntax check failed: $($file.FullName)" }

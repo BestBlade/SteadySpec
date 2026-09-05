@@ -208,11 +208,14 @@ into a semantic verdict by the primary.
 
 ### Progress, staleness, and authority
 
-One prepared lineage owns one bounded Candidate: fresh Critic, at most one
-declared Builder repair, configured proofs, and one fresh Evaluator. A second
-proof failure or Evaluator `fix-required` invalidates it instead of opening
-another Builder turn. The configured wall-clock bound remains a visible stop;
-there is no max-cycle, recurrence, or no-progress repair loop.
+One prepared lineage owns one bounded Candidate: Critic findings, declared
+Builder repairs, configured proofs, and a fresh Evaluator for the current
+evidence. Proof failure and Evaluator `fix-required` route to diagnosis, retaining
+the original recovery snapshot. Further repairs must stay within its captured
+scope; wider scope requires reconciliation before edits. Only actual direction,
+protected-path, or binding violations invalidate the Candidate. The configured
+wall-clock bound remains a stop; failure counts are not validity judgments.
+An unfinished required proof/finding still prevents candidate readiness.
 
 Any candidate/evidence/policy/fingerprint change makes downstream proof or
 verdict stale. `candidate-ready` means the exact current candidate is ready for

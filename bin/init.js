@@ -582,20 +582,23 @@ function injectInstructionBlock(plan, project, manifest, substrate, substrateFil
   const entrySkill = manifest.install.entrySkill;
   const routerSkill = manifest.install.routerSkill;
   const snippet = `
-This project uses the SteadySpec \`0.9.2\` source release for purpose-faithful
+This project uses SteadySpec \`${manifest.version}\` for purpose-faithful
 delegation under retained external human accountability. Its current software
 lifecycle keeps five outward verbs (\`/steadyspec:explore\` / \`:propose\` /
 \`:apply\` / \`:verify\` / \`:archive\`).
 
 For full-governed work, Grounding binds each slice to
 \`reuse|repair|extend|replace|new\` before implementation. Exact-path Candidate
-snapshots survive commit and verify. A rejected implementation direction uses
-\`candidate restore-change\` before re-proposal; only terminal archive runs
+snapshots survive commit and verify. Restore an affected invalidated slice;
+only whole-direction rejection uses \`candidate restore-change\`. Terminal archive runs
 \`candidate finalize-change\`. Technical Assurance records the real entry point
 and an observed rejection of a plausible wrong shortcut. Current-state code and
 documents replace an incorrect semantic unit instead of appending a correction.
 
-Ordinary GameSpec exploration remains on its own lightweight path. The five
+Ordinary maintained work defaults to Level 1: request/issue, implementation,
+relevant check, concise result. Do not create a formal change packet or repeat
+unchanged checks without a concrete risk. Respect explicit project policy.
+GameSpec exploration remains on its own lightweight path. The five
 verbs and optional assurance mechanisms are means, not the product purpose;
 machine checks and agent agreement do not discharge human accountability.
 

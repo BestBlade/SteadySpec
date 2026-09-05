@@ -38,7 +38,8 @@ For other primitives, subagents are execution aids, not proof. Use them only for
 
 ## Artifact State
 
-- Select the change id before routing. Use the active issue/change directory when unambiguous; otherwise ask. Do not infer status across multiple changes.
+- For governed work select one change id before routing. Light work can use the
+  request or existing issue directly; missing phase records do not trigger escalation.
 - A record exists only when the file or issue section is non-empty and carries its minimum payload:
   - intent: problem, boundary, non-goals or assumptions, evidence expectation, stop condition
   - evidence: proof signal, result, coverage limit, and fallback/debt if any
@@ -78,8 +79,8 @@ For other primitives, subagents are execution aids, not proof. Use them only for
 - `steadyspec-verify`: run a trust checkpoint before archive, handoff, or risky
   continuation. For Level 2-3, run exact verify-phase grounding readback and keep
   Grounding Match separate from intent and evidence. Green behavior cannot
-  override a repository-fact question, repository-fact rescue, structural
-  reset, or unresolved path/owner/compatibility mismatch.
+  override an unresolved path/owner/compatibility mismatch. Historical question,
+  rescue, and reset counts constrain prevention claims, not current readiness.
 - `steadyspec-review-against-intent`: check implementation against intent.
 - `steadyspec-doc-sync`: write implemented truth back to durable records.
 - `steadyspec-archive`: close after truth is durable and every trust gate,

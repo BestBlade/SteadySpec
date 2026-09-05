@@ -1189,12 +1189,12 @@ function validateGroundingOutcome(changeDir, state, results) {
     const value = Number(outcomeFields[field]);
     metrics[field] = value;
     if (!Number.isInteger(value) || value < 0) {
+      issues.push(`invalid-metric:${field}`);
       error(results, "GROUNDING_VERIFY_METRIC_INVALID", "trust-checkpoint.md", `${field} must be a non-negative integer.`);
-    } else if (value > 0) {
-      issues.push(`${field}=${value}`);
-      error(results, "GROUNDING_VERIFY_RESCUE_OR_RESET", "trust-checkpoint.md", `${field} is ${value}; Grounding Match cannot pass.`);
     }
   }
+  // Historical effort limits prevention claims; only unresolved current state
+  // blocks delivery. Archive separately preserves these exact observations.
   if (!state || state.status !== "reconciled" || !Array.isArray(state.reconciliations) || state.reconciliations.length === 0) {
     issues.push(`state=${state?.status || "missing"}`);
     error(results, "GROUNDING_VERIFY_STATE_NOT_RECONCILED", "grounding-state.json", "Grounding Match requires at least one reconciled slice and no active or blocked transaction.");

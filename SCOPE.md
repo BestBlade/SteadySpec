@@ -102,10 +102,11 @@ The v0.6 closure lane is an optional product/runtime extension beneath
 `verify`; it does not rewrite the portable method in [METHOD.md](METHOD.md) and
 it is not a sixth governed verb. Within the Windows single-user boundary, it
 binds a fresh Critic, bounded Builder, operator-configured proof, and fresh
-Evaluator to candidate and evidence fingerprints. It may route one declared
-Builder repair. A subsequent proof failure, Evaluator `fix-required`, candidate
-byte drift, or undeclared/protected Builder path produces
-`candidate-invalidated`; it never opens another repair cycle.
+Evaluator to candidate and evidence fingerprints. Declared repairs may continue
+after diagnosis within the retained recovery scope. Failed proof and Evaluator
+`fix-required` do not alone invalidate a direction. Candidate binding drift or
+undeclared/protected changes still prevent adoption; unfinished proof/findings
+prevent readiness. This optional engine does not impose its records on light work.
 
 The automated lane cannot own or change scope, narrow requirements, redefine a
 public surface, security/permission or data/migration semantics, select proof

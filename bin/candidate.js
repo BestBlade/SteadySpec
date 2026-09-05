@@ -122,7 +122,7 @@ function reportBase(transaction) {
 function startCandidate(context, paths) {
   const prior = loadTransaction(context.root, context.changePath, context.sliceId);
   if (prior && prior.status !== "restored") {
-    const action = prior.status === "active" ? "invalidate" : prior.status === "invalidated" ? "restore" : "resume-or-finalize";
+    const action = prior.status === "active" ? "inspect-and-resume" : prior.status === "invalidated" ? "restore" : "resume-or-finalize";
     return { ok: false, ...reportBase(prior), action, errors: [`existing ${prior.status} candidate must be closed before another candidate starts`] };
   }
   removeFinalized(context.root, context.changePath, context.sliceId, prior);
@@ -227,13 +227,13 @@ function commitCandidate(context) {
   const unsafeDeltas = deltas.filter((delta) => delta.path === "@git-commit" || !allowed.has(delta.path));
   const observation = observeCandidatePaths(context.root, transaction.snapshot);
   if (observation.indexFingerprint !== transaction.snapshot.baselineObservation.indexFingerprint) unsafeDeltas.push({ path: "@git-index", kind: "index" });
-  if (unsafeDeltas.length > 0) return { ok: false, ...reportBase(transaction), action: "invalidate", errors: ["candidate cannot commit changes outside declared paths or to the Git index"], deltas, unsafeDeltas };
+  if (unsafeDeltas.length > 0) return { ok: false, ...reportBase(transaction), action: "inspect-boundary", errors: ["candidate cannot commit changes outside declared paths or to the Git index"], deltas, unsafeDeltas };
   if (transaction.status === "committed") {
     const workspaceMatches = transaction.committedWorkspace && fingerprint(current) === fingerprint(transaction.committedWorkspace);
     const pathsMatch = transaction.committedObservation && observation.fingerprint === transaction.committedObservation.fingerprint;
     return workspaceMatches && pathsMatch
       ? { ok: true, ...reportBase(transaction), action: "continue", alreadyCommitted: true, deltas }
-      : { ok: false, ...reportBase(transaction), action: "invalidate", errors: ["committed candidate changed before downstream reconciliation completed"], deltas };
+      : { ok: false, ...reportBase(transaction), action: "inspect-boundary", errors: ["committed candidate changed before downstream reconciliation completed"], deltas };
   }
   transaction.status = "committed";
   transaction.deltas = deltas;
@@ -324,7 +324,7 @@ function finalizeChange(context) {
       attentionRequired: open.some((transaction) => transaction.attentionRequired === true),
       recoveryOwner: open.some((transaction) => transaction.attentionRequired === true) ? "human-or-forensics" : "agent",
       action: "resolve-open-candidates",
-      candidates: open.map((transaction) => ({ ...reportBase(transaction), action: transaction.status === "active" ? "invalidate" : "restore" })),
+      candidates: open.map((transaction) => ({ ...reportBase(transaction), action: transaction.status === "active" ? "inspect-and-resume" : "restore" })),
       errors: ["all candidates must be committed or restored before change cleanup"],
     };
   }

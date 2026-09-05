@@ -83,10 +83,12 @@ node bin/assurance.js reduce --trace protocol/examples/minimal-ready-trace.json 
 
 参考技能包（`/steadyspec:explore` / `:propose` / `:apply` / `:verify` / `:archive`）是 SteadySpec 规范的软件 change 生命周期：explore 把注意力路由到活跃风险，propose 记录决策归属账本和风险路由，apply 按垂直切片执行并把 proof 连接到决策，verify 在归档或交接前跑信任检查点，archive 跑产出-意图审查 + 文档同步 + confirmed_by + 持久真相门之后再写归档。它可以跟 OpenSpec、纯文档或 issue tracker 共存；领域无关的方法还能迁移到软件之外。
 
-## v0.9 Candidate 恢复不取消 Goal
+## dev1.0：纠错后继续推进
 
-Apply 在 RED 前绑定已声明实现路径的精确字节，并按 RED -> GREEN -> CLEAN 关闭
-切片。方向性失败只让本次 Candidate 失效；恢复边界安全时，Agent 自动恢复切片前
+普通维护默认 Level 1：请求或已有 issue、实现、相关证明、简短结果。缺少流程文档
+或一次测试失败不会自动升级治理；明确项目政策和实际高后果风险仍适用。
+
+完整治理的 Apply 保留已声明路径的精确恢复能力。方向性失败只让受影响 Candidate 失效；恢复边界安全时，Agent 恢复切片前
 字节，用不同策略继续同一个已委托 goal。普通 apply 委托默认使用粘性的 `auto`；
 仓库调查、proof 修正和安全恢复不会再次打扰人。机器报告用
 `attentionRequired` 与 `continuationOwner` 明确下一责任人。
@@ -101,7 +103,10 @@ Light Apply、Grounding 和 Closure 共用被 Git 忽略的
 这是五动词生命周期中 `verify` 下面的可选支持。只有旧 v0.6 state format
 在投影到 v0.7 时属于有损兼容表面；closure 产品和五个 flow 不是 legacy。
 
-v0.6 在 `verify` 下面增加了一个可选的闭环支持引擎；SteadySpec 对外仍然只有五个治理动词。它把一个指纹绑定的候选依次交给新鲜只读 Critic、至多一次已声明 Builder 修正、操作员配置的 proof 和新鲜 Evaluator。第二次 proof 失败、Evaluator `fix-required`、候选字节变化或未声明/受保护路径都会进入 `candidate-invalidated`，不能再开启一轮修复。Verify 会在安全时自动恢复精确字节并原子 reset，再用新 Candidate 继续；它不把机器结论升级成真理，也不取得维持失败候选的权力。
+Closure 是 `verify` 下的可选引擎，连接 Critic、已声明 Builder 修复、配置的 proof
+和当前证据对应的新鲜 Evaluator。第二次 proof 失败或 `fix-required` 现在返回诊断，
+保留有效工作和原始恢复边界。真正的路径越界或绑定破坏仍阻止采纳，未解决的证据
+与发现仍阻止完成。它不为日常任务强制增加记录，也不把机器结论当作真理。
 
 Evaluator 传输必须先登记、后启动：在 `evaluator-required` 状态写入同时绑定候选与证据指纹、`invocationId`、reviewer、transport 和 `expectedRunDir` 的记录，再执行 `--evaluator-start`，状态才进入 `evaluator-running`。此后只能导入这一次精确运行；不得重复启动。传输被中断时，由人检查记录并明确选择导入、`--decide reopen` 或 `--decide abandon`，Agent 不能自行重试并把它当成同一次验收。`reopen` 只回到同一候选与 proof 证据上的 `evaluator-required`，不会重跑 Critic 或再授权一次 Builder 修补。
 
@@ -123,7 +128,7 @@ v0.4 增加了两条有边界的能力。第一，docs 模式现在有 SteadySpe
 
 看 [QUICKSTART.md](QUICKSTART.md) 了解安装、五个动词和手动卸载清单。下面是方向性介绍。
 
-`0.9.1` 是 1.0 前的源码发布，**没有发布到 npm registry**。
+`1.0.0-dev.1` 是仅源码的开发候选，**尚未发布，也没有发布到 npm registry**。
 不要运行 registry 安装，也不要使用 `npx steadyspec`；同名 registry 包不
 属于本项目支持的分发面。只从官方 GitHub 仓库取得源码，并固定到可信 commit。
 
@@ -135,7 +140,7 @@ git remote get-url origin
 git rev-parse HEAD
 npm test
 npm pack
-npm install --global .\steadyspec-0.9.1.tgz
+npm install --global .\steadyspec-1.0.0-dev.1.tgz
 
 Set-Location D:\path\to\my-project
 steadyspec init --runtime codex --substrate docs --dry-run
@@ -245,7 +250,7 @@ SteadySpec 采用源码分发。升级时切换到新的可信 tag/commit，重�
 
 ## 稳定性
 
-`0.9.1` 是 1.0 之前的源码发布。RED -> GREEN -> CLEAN、候选失效、
+`1.0.0-dev.1` 是仅源码的开发候选。完整治理的执行、候选失效、
 Grounding v3、Assurance protocol、
 schema、conformance catalog 和参考进程仍是有边界或实验性的表面；1.0 前可以通过新的 `protocolVersion`
 发生不兼容变化，并必须记录在 [CHANGELOG.md](../CHANGELOG.md)。以下规范的
