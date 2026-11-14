@@ -187,7 +187,7 @@ const GRILL_QUESTION_SCHEMA = {
     "confidence": { type: 'number' },
     "crossVerifyResult": { type: 'object' },
   },
-  required: ['question', 'recommendedAnswer', 'resolvedBranch'],
+  required: ['question', 'category', 'recommendedAnswer', 'resolvedBranch'],
 }
 
 const GRILL_RECONCILER_SCHEMA = {
@@ -198,9 +198,10 @@ const GRILL_RECONCILER_SCHEMA = {
     divergenceSummary: { type: 'string' },
     escalatedBranch: { type: 'string' },
     reconcilerAnswer: { type: 'string' },
-    reconciledBranch: { type: 'string' },
+    reconciledBranch: { type: 'string', enum: ['accepted', 'rejected', 'blocked', 'parked'] },
+    unresolvedDisagreement: { type: 'boolean' },
   },
-  required: ['divergenceVerdict', 'agentAnswerReferences', 'divergenceSummary', 'escalatedBranch', 'reconcilerAnswer', 'reconciledBranch'],
+  required: ['divergenceVerdict', 'agentAnswerReferences', 'divergenceSummary', 'escalatedBranch', 'reconcilerAnswer', 'reconciledBranch', 'unresolvedDisagreement'],
 }
 
 const DEBATE_POSITION_SCHEMA = {
@@ -636,18 +637,27 @@ const OPENSPEC_SPEC_SCHEMA = {
 
 // === Helpers ===
 
-const HIGH_RISK_KEYWORDS = [
-  'architecture', 'data model', 'schema', 'migration',
-  'public api', 'api', 'interface', 'security', 'auth',
-  'authentication', 'authorization', 'encryption',
-]
-
 const MAX_GRILL_DEPTH = 5
 const MAX_AGENT_CALLS = 40
 
-function touchesHighRiskArea(intent, archaeology) {
-  const text = (intent + ' ' + JSON.stringify(archaeology || {})).toLowerCase()
-  return HIGH_RISK_KEYWORDS.some(kw => text.includes(kw))
+// Route from typed findings, not words in a user's language or model confidence.
+function routeDebate(decisions, unresolvedBlockers = [], crossVerifyResults = []) {
+  const reasons = []
+  const boundaries = decisions.filter(d => d.category === 'boundary')
+  const boundaryDecision = boundaries.find(d => d.status === 'accepted' && String(d.answer || '').trim())
+  if (!boundaryDecision || boundaries.some(d => d.status === 'blocked' || d.status === 'parked')) {
+    reasons.push('implementation boundary is unresolved')
+  }
+  for (const decision of decisions.filter(d => d.status === 'blocked')) {
+    reasons.push(`unresolved ${decision.category || 'decision'}: ${decision.question}`)
+  }
+  reasons.push(...unresolvedBlockers)
+  for (const result of crossVerifyResults) {
+    if (result.unresolvedDisagreement || (result.unresolvedDisagreement !== false && ['diverged', 'partially_diverged'].includes(result.verdict))) {
+      reasons.push(`unresolved cross-verify disagreement: ${result.summary || result.verdict}`)
+    }
+  }
+  return { boundaryDecision, reasons: [...new Set(reasons)], required: reasons.length > 0 }
 }
 
 function migrateEvidenceFormat(evidenceContent) {
@@ -710,6 +720,47 @@ log(`Intent: "${intent}"`)
 // ─── PHASE: Gather ───
 phase('Gather')
 
+const governance = await agent(
+  `Classify the requested work for SteadySpec governance.
+
+   Intent: ${intent}
+   Project root: ${root}
+   Read the shared steadyspec-workflow skill (installed at
+   .claude/skills/steadyspec-workflow/SKILL.md) and its adoption guide only if
+   the level remains unclear. Follow its routing criteria and any explicit
+   user/project selection. Inspect relevant source to identify actual effects
+   on the intended use and next producer's work. Classify from those effects;
+   keywords, language, diff size, interface names, and absent paperwork are not
+   risk evidence. Do not narrow the outcome or proof to justify a light level.
+
+   For level-2/level-3 choose exactly one workClass:
+   - full-governed-existing-system when current behavior/structure exists;
+   - full-governed-greenfield when the repository has an integration boundary
+     but the proposed behavior/responsibility is absent;
+   - full-governed-non-code for consequential non-code work.
+
+   Return level, workClass, and a concrete basis.`,
+  { label: 'classify-governance', phase: 'Gather', schema: GOVERNANCE_SCHEMA },
+)
+
+if (!governance) return { error: 'governance-classification-failed', status: 'blocked' }
+const lightWork = governance.level === 'level-0' || governance.level === 'level-1'
+if (lightWork) {
+  if (governance.workClass !== governance.level) {
+    return { error: 'governance-work-class-mismatch', status: 'blocked', governance }
+  }
+  return {
+    status: 'light-path',
+    governance,
+    artifactWrites: 0,
+    recommendedNext: 'Use the Level 0-1 task-and-proof path; do not create a full Grounding Contract merely to satisfy propose.',
+  }
+}
+if (!['level-2', 'level-3'].includes(governance.level) || !String(governance.workClass).startsWith('full-governed-')) {
+  return { error: 'governance-work-class-mismatch', status: 'blocked', governance }
+}
+
+
 const explicitChangeDir = args.changeDir || null
 const evidenceMigration = migrateEvidenceFormat(null)
 
@@ -733,7 +784,7 @@ const state = await agent(
 
    3. Set archiveDir = changeDir + "/archive".
 
-   Legacy evidence migration rule from ARTIFACT_CONTRACT.md:
+   Legacy evidence migration rule from .steadyspec/reference/ARTIFACT_CONTRACT.md:
    ${JSON.stringify(evidenceMigration)}
    If any related evidence.md is read while gathering history, detect whether it
    contains "| Field | Value |". Missing header means legacy free-form evidence;
@@ -806,47 +857,6 @@ if (history?.needsArchaeology) {
 }
 
 // ─── PHASE: Archaeology (conditional) ───
-const governance = await agent(
-  `Classify the requested work for SteadySpec governance.
-
-   Intent: ${intent}
-   Project root: ${root}
-   Related changes: ${JSON.stringify(history?.relatedChanges || [])}
-
-   Use level-0/level-1 only for genuinely light, local, reversible work that
-   does not need a governed proposal. A formal change with meaningful behavior,
-   compatibility, public/runtime interface, owner/dependency, data, migration,
-   security, or multi-layer consequences is level-2 or level-3.
-
-   For level-2/level-3 choose exactly one workClass:
-   - full-governed-existing-system when current behavior/structure exists;
-   - full-governed-greenfield when the repository has an integration boundary
-     but the proposed behavior/responsibility is absent;
-   - full-governed-non-code for consequential non-code work.
-
-   Return level, workClass, and a concrete basis.`,
-  { label: 'classify-governance', phase: 'Gather', schema: GOVERNANCE_SCHEMA },
-)
-
-if (!governance) return { error: 'governance-classification-failed', status: 'blocked' }
-const lightWork = governance.level === 'level-0' || governance.level === 'level-1'
-if (lightWork) {
-  if (governance.workClass !== governance.level) {
-    return { error: 'governance-work-class-mismatch', status: 'blocked', governance }
-  }
-  return {
-    changeId,
-    status: 'light-path',
-    governance,
-    delegationPathPreflight,
-    artifactWrites: 0,
-    recommendedNext: 'Use the Level 0-1 task-and-proof path; do not create a full Grounding Contract merely to satisfy propose.',
-  }
-}
-if (!['level-2', 'level-3'].includes(governance.level) || !String(governance.workClass).startsWith('full-governed-')) {
-  return { error: 'governance-work-class-mismatch', status: 'blocked', governance }
-}
-
 let archaeology = null
 
 if (history?.needsArchaeology) {
@@ -1131,6 +1141,7 @@ if (autoMode === "cross-verify") {
 
     if (agentCallCount + 3 > MAX_AGENT_CALLS) {
       log(`WARN: Grill agent call budget (${MAX_AGENT_CALLS}) reached; stopping with partial results.`)
+      unresolvedBlockers.push(...questionsToAsk.slice(i).map(item => `Unanswered decision: ${item.question}`))
       break
     }
 
@@ -1184,6 +1195,9 @@ if (autoMode === "cross-verify") {
        3. If diverged, summarize the key differences and recommend an escalated branch.
        4. Provide a single reconcilerAnswer and reconciledBranch for downstream use.
        5. Reference both agent answers in agentAnswerReferences.
+       6. Set unresolvedDisagreement only for a remaining material decision, not
+          wording or reasoning differences already resolved by source evidence.
+          Agreement or confidence cannot resolve an authority or evidence gap.
 
        When agents agree, the reconcilerAnswer should match the agreed answer.
        When agents diverge, choose the more conservative, well-reasoned answer.`,
@@ -1203,7 +1217,7 @@ if (autoMode === "cross-verify") {
       status: reconciler.reconciledBranch || agent1.resolvedBranch,
     })
 
-    if (reconciler.reconciledBranch === 'blocked' || agent1.resolvedBranch === 'blocked') {
+    if (reconciler.reconciledBranch === 'blocked') {
       unresolvedBlockers.push(q)
     }
 
@@ -1212,6 +1226,7 @@ if (autoMode === "cross-verify") {
       verdict: reconciler.divergenceVerdict,
       summary: reconciler.divergenceSummary,
       highConfidence,
+      unresolvedDisagreement: reconciler.unresolvedDisagreement,
     })
 
     // Add new questions discovered during this round (from agent1)
@@ -1237,6 +1252,7 @@ if (autoMode === "cross-verify") {
 
     if (agentCallCount + 1 > MAX_AGENT_CALLS) {
       log(`WARN: Grill agent call budget (${MAX_AGENT_CALLS}) reached; stopping with partial results.`)
+      unresolvedBlockers.push(...questionsToAsk.slice(i).map(item => `Unanswered decision: ${item.question}`))
       break
     }
 
@@ -1308,7 +1324,7 @@ const grillMd = `# Grill Results
 ## Decision Provenance
 
 Mode: **${provenanceMode}**
-${provenanceMode === 'cross-verify' ? 'Each decision was answered by two independent agents in parallel with a reconciler resolving divergence. Decisions with unanimous high-confidence agreement were auto-accepted. Divergent answers triggered debate.' : 'Each decision was answered by a single agent in auto mode. No human confirmation was sought during grill.'}
+${provenanceMode === 'cross-verify' ? 'Each decision was answered by two independent agents in parallel with a reconciler resolving divergence. The reconciler recorded a branch from the answers and source evidence. Unresolved material differences triggered debate; confidence did not clear blockers.' : 'Each decision was answered by a single agent in auto mode. No human confirmation was sought during grill.'}
 
 ## Intent
 
@@ -1333,44 +1349,11 @@ await agent(
 )
 log(`grill.md written to ${proposalDir}/grill.md`)
 
-// Determine if debate is needed
-// Conditions: fork, high-risk area, or boundary not sharp
-const hasFork = resolvedDecisions.some(d => d.status === 'blocked' || d.status === 'parked')
-const isHighRisk = touchesHighRiskArea(intent, archaeology)
-const boundaryDecision = resolvedDecisions.find(d => d.question.includes('boundary'))
-const boundarySharp = boundaryDecision && boundaryDecision.status === 'accepted' && !boundaryDecision.answer.includes('unclear')
-
-if (hasFork) {
-  triggersDebate = true
-  debateReasons.push('fork: grill found unresolved or contested directions')
-}
-if (isHighRisk) {
-  triggersDebate = true
-  debateReasons.push(`high-risk area: intent touches architecture, data model, public API, migration, or security`)
-}
-if (!boundarySharp) {
-  triggersDebate = true
-  debateReasons.push('boundary not sharp: implementation boundary is not yet clear enough for apply to provably stay inside')
-}
-
-// Cross-verify debate trigger extension
-if (autoMode === 'cross-verify' && crossVerifyResults.length > 0) {
-  const anyDiverged = crossVerifyResults.some(r => r.verdict === 'diverged')
-  const allAgreedHighConf = crossVerifyResults.every(r => r.verdict === 'agreed' && r.highConfidence)
-  const anyPartial = crossVerifyResults.some(r => r.verdict === 'partially_diverged')
-
-  if (allAgreedHighConf) {
-    triggersDebate = false
-    debateReasons.length = 0
-    log('Cross-verify: unanimous high-confidence agreement across all grill questions — debate suppressed')
-  } else if (anyDiverged) {
-    triggersDebate = true
-    debateReasons.push('cross-verify: parallel agents diverged on one or more grill questions')
-  } else if (anyPartial) {
-    triggersDebate = true
-    debateReasons.push('cross-verify: partial divergence detected in grill answers')
-  }
-}
+// Required decisions and observed disagreements survive consensus confidence.
+const debateRoute = routeDebate(resolvedDecisions, unresolvedBlockers, crossVerifyResults)
+const boundaryDecision = debateRoute.boundaryDecision
+triggersDebate = debateRoute.required
+debateReasons.push(...debateRoute.reasons)
 
 // ─── PHASE: Debate (conditional) ───
 let debateFindings = null
@@ -1460,7 +1443,7 @@ if (triggersDebate) {
 ## Decision Provenance
 
 **Moderator:** agent-moderated (mode-2 pseudo-cross-debate)
-${autoMode === 'cross-verify' ? '**Trigger:** cross-verify divergence detected in grill answers.' : '**Trigger:** standard debate conditions (fork, high-risk, or boundary-not-sharp).'}
+**Trigger:** ${debateReasons.join('; ')}
 **Limitation:** same-model blind spots remain — Proposer, Challenger, and Moderator share the same model.
 
 ## Decision
@@ -1497,9 +1480,9 @@ ${findings.implicationsForApply || 'None noted.'}
       )
       log(`debate-findings.md written to ${debateFindingsPath}`)
 
-      // Round 2: second debate pass for architecture, data, security, migration, public API
-      if (isHighRisk) {
-        log('Round 2 debate triggered — decision affects architecture, data, security, or migration')
+      // A second pass is useful only for a contested decision with new objections.
+      if (findings.status === 'contested') {
+        log('Round 2 debate triggered — round 1 left a material decision contested')
 
         const [proposerR2, challengerR2] = await parallel([
           () => agent(
@@ -1566,7 +1549,7 @@ ${findings.implicationsForApply || 'None noted.'}
 ## Decision Provenance
 
 **Moderator:** agent-moderated (mode-2 pseudo-cross-debate, 2 rounds)
-**Round 2 triggered:** decision affects architecture, data, security, migration, or public API.
+**Round 2 triggered:** round 1 left a material decision contested.
 **Limitation:** same-model blind spots remain — Proposer, Challenger, and Moderator share the same model.
 
 ## Round Summary
@@ -1621,6 +1604,13 @@ phase('Proposal')
 
 const proposal = await agent(
   `Write the proposal artifact for change "${changeId}".
+   Use the shared steadyspec-propose skill's intended-use guidance. Investigate
+   what the intended user or next producer actually needs to do, using the
+   request and relevant product/source. Preserve that task when choosing means
+   and evidence. Explain material editing/source/maintenance or capability
+   tradeoffs inside the existing proposal; resolve delegated choices yourself.
+   Do not substitute convenient automation for the intended working path or
+   require the user to discover that substitution.
 
    === INTENT (user's own words) ===
    ${intent}
@@ -1685,7 +1675,7 @@ const proposal = await agent(
    - Never silently rewrite Authorized Outcome or Hard Constraints. Preserve
      needs-human when the authorized owner has not resolved a consequential
      challenge.
-   - Hard high-risk triggers from ARTIFACT_CONTRACT.md must be must-read and
+   - Hard high-risk triggers from .steadyspec/reference/ARTIFACT_CONTRACT.md must be must-read and
      cannot be downgraded. They route to the user only when ownership is
      user/shared, they cross Authorized Outcome or Hard Constraints, they need
      undelegated acceptance/risk authority, or they create an irreversible

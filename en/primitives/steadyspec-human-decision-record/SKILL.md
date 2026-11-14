@@ -14,8 +14,9 @@ Use when technical evidence is not enough because a human must own a value or ri
    Do not disguise value judgment as technical proof.
 3. Link evidence, constraints, review findings, fallback, debt, and strategy signals.
 4. Name the value judgment: benefit, risk, cost, timing, user impact, or roadmap trade-off.
-5. Ask for human confirmation when the decision changes scope, risk, debt, or strategic direction.
-   Do not mark approval if it was only inferred.
+5. Read the conversation and existing decisions for authorization. Record an
+   already-explicit choice directly. Ask only when a new scope, risk, debt, or
+   strategic decision remains unresolved.
 6. Record:
    - decision
    - options

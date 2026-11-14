@@ -26,10 +26,13 @@ over it. Nonzero blocks the affected edit, not unrelated safe investigation.
 1. Inspect the existing owner/provider and relevant consumers. Resolve the
    implementation as `reuse|repair|extend|replace|new`. Explain non-reuse from
    actual source when choosing new/replace; name obsolete paths to remove.
-2. Define the behavior, completion check, real entry point, plausible wrong
-   shortcut, and coverage limit. Reuse existing checks where they discriminate
-   the requirement. A command/parser defect can be repaired without changing the
-   requirement or pretending old evidence was valid.
+2. Derive behavior and the real entry from the intended user's or next
+   producer's task using the request and current product/source. Follow
+   `steadyspec-apply` for observing the affected use and continuation actions.
+   Define the completion check, plausible wrong shortcut, and coverage limit
+   against that purpose; a convenient script cannot redefine the required work.
+   Explain consequential editing/source/maintenance changes in the existing
+   decision carrier. Reuse applicable checks and repair observation defects.
 3. Bind exact paths and semantic disposition in the existing
    `grounding-slice-plan.json`; run `grounding slice-start`. Start the exact
    per-slice `candidate start` transaction before changing those files.

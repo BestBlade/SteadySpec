@@ -232,8 +232,15 @@ function readJson(filePath) {
 }
 
 function rewriteInstalledText(text, relativeFile = "") {
-  const phasePath = relativeFile.startsWith("references/") ? "phases.md" : "references/phases.md";
+  const inReferences = relativeFile.startsWith("references/");
+  const phasePath = inReferences ? "phases.md" : "references/phases.md";
+  const shared = `${inReferences ? "../../../../" : "../../../"}.steadyspec/reference`;
+  if (relativeFile === "references/METHOD.md") {
+    text = text.replace(/\]\((PRODUCT\.md|protocol\/ASSURANCE_PROTOCOL\.md)\)/g, `](${shared}/$1)`);
+  }
   return text
+    .replace(/\.\.\/\.\.\/\.\.\/ARTIFACT_CONTRACT\.md/g, `${shared}/ARTIFACT_CONTRACT.md`)
+    .replace(/\.\.\/\.\.\/ARTIFACT_CONTRACT\.md/g, `${shared}/ARTIFACT_CONTRACT.md`)
     .replace(/\.\.\/\.\.\/\.\.\/METHOD\.md/g, "references/METHOD.md")
     .replace(/\.\.\/\.\.\/METHOD\.md/g, "references/METHOD.md")
     .replace(/\.\.\/\.\.\/adoption\/steadyspec-adopt/g, "../steadyspec-adopt")
@@ -295,7 +302,7 @@ function runtimePaths(project, runtime) {
     };
   }
   return {
-    skillsDir: path.join(project, ".codex", "skills"),
+    skillsDir: path.join(project, ".agents", "skills"),
     commandsDir: null,
     instructionFile: path.join(project, "AGENTS.md"),
   };
@@ -303,7 +310,7 @@ function runtimePaths(project, runtime) {
 
 function detectRuntime(project) {
   const claude = fs.existsSync(path.join(project, ".claude")) || fs.existsSync(path.join(project, "CLAUDE.md"));
-  const codex = fs.existsSync(path.join(project, ".codex")) || fs.existsSync(path.join(project, "AGENTS.md"));
+  const codex = fs.existsSync(path.join(project, ".agents")) || fs.existsSync(path.join(project, ".codex")) || fs.existsSync(path.join(project, "AGENTS.md"));
   if (claude && codex) return ["claude", "codex"];
   if (claude) return ["claude"];
   if (codex) return ["codex"];
@@ -450,6 +457,27 @@ function installDocsSubstrateContract(project, root, substrate, dryRun) {
   copyDir(source, target);
 }
 
+// One project-local reference bundle supplies the shared normative dependencies.
+// Skills retain their METHOD entry; its links point into this bundle.
+const SHARED_REFERENCE_FILES = ["METHOD.md", "PRODUCT.md", "ARTIFACT_CONTRACT.md", "SCOPE.md", "EVIDENCE.md", "CHANGELOG.md"];
+const SHARED_REFERENCE_DIRS = ["protocol", "docs", "release-evidence"];
+
+function preflightSharedReferences(root) {
+  for (const relative of [...SHARED_REFERENCE_FILES, ...SHARED_REFERENCE_DIRS]) {
+    if (!fs.existsSync(path.join(root, relative))) throw new Error(`Missing shared reference: ${relative}`);
+  }
+}
+
+function installSharedReferences(project, root, dryRun) {
+  const target = path.join(project, ".steadyspec", "reference");
+  console.log("install shared references: .steadyspec/reference/");
+  if (dryRun) return;
+  fs.mkdirSync(target, { recursive: true });
+  for (const relative of [...SHARED_REFERENCE_FILES, ...SHARED_REFERENCE_DIRS]) {
+    fs.cpSync(path.join(root, relative), path.join(target, relative), { recursive: true });
+  }
+}
+
 function skillPlan(source, skillsDir, sourceRel) {
   const runtimeName = path.basename(sourceRel);
   return {
@@ -461,6 +489,12 @@ function skillPlan(source, skillsDir, sourceRel) {
 
 function preflight(runtime, project, source, manifest, force) {
   const { skillsDir, commandsDir, instructionFile } = runtimePaths(project, runtime);
+  if (runtime === "codex" && !force) {
+    const oldRoot = path.join(project, ".codex", "skills");
+    if ([...manifest.skills, ...(manifest.flows || [])].some((source) => fs.existsSync(path.join(oldRoot, path.basename(source))))) {
+      throw new Error("Existing SteadySpec skills in .codex; use --force to upgrade to .agents/skills");
+    }
+  }
   const skills = manifest.skills.map((sourceRel) => skillPlan(source, skillsDir, sourceRel));
   const flows = (manifest.flows || []).map((sourceRel) => skillPlan(source, skillsDir, sourceRel));
   for (const skill of [...skills, ...flows]) {
@@ -578,40 +612,42 @@ function installCodexAgents(plan, root, manifest, dryRun) {
   }
 }
 
+function removeLegacyEntrypoints(project, plan, manifest, dryRun) {
+  if (plan.runtime !== "codex") return;
+  const names = [...manifest.skills, ...(manifest.flows || [])].map((source) => path.basename(source));
+  if (!dryRun) {
+    for (const name of names) {
+      if (!fs.existsSync(path.join(plan.skillsDir, name, "SKILL.md"))) {
+        throw new Error(`Cannot remove legacy entry before replacement is installed: ${name}`);
+      }
+    }
+  }
+  const obsolete = names.map((name) => path.join(project, ".codex", "skills", name));
+  for (const verb of ["explore", "propose", "apply", "verify", "archive"]) {
+    obsolete.push(path.join(project, ".agents", "skills", `source-command-steadyspec-${verb}`));
+  }
+  for (const target of obsolete) {
+    if (!fs.existsSync(target)) continue;
+    console.log(`remove superseded entry: ${path.relative(project, target)}`);
+    if (!dryRun) fs.rmSync(target, { recursive: true, force: true });
+  }
+}
+
 function injectInstructionBlock(plan, project, manifest, substrate, substrateFile, dryRun) {
   const entrySkill = manifest.install.entrySkill;
   const routerSkill = manifest.install.routerSkill;
   const snippet = `
-This project uses SteadySpec \`${manifest.version}\` for purpose-faithful
-delegation under retained external human accountability. Its current software
-lifecycle keeps five outward verbs (\`/steadyspec:explore\` / \`:propose\` /
-\`:apply\` / \`:verify\` / \`:archive\`).
-
-For full-governed work, Grounding binds each slice to
-\`reuse|repair|extend|replace|new\` before implementation. Exact-path Candidate
-snapshots survive commit and verify. Restore an affected invalidated slice;
-only whole-direction rejection uses \`candidate restore-change\`. Terminal archive runs
-\`candidate finalize-change\`. Technical Assurance records the real entry point
-and an observed rejection of a plausible wrong shortcut. Current-state code and
-documents replace an incorrect semantic unit instead of appending a correction.
-
-Ordinary maintained work defaults to Level 1: request/issue, implementation,
-relevant check, concise result. Do not create a formal change packet or repeat
-unchanged checks without a concrete risk. Respect explicit project policy.
-GameSpec exploration remains on its own lightweight path. The five
-verbs and optional assurance mechanisms are means, not the product purpose;
-machine checks and agent agreement do not discharge human accountability.
-
-Quick start:
-- \`/steadyspec:explore\` (no topic) — status report; \`/steadyspec:explore <topic>\` — topical exploration.
-- \`/steadyspec:propose <intent>\` — write a proposal with grill + (optional) debate.
-- \`/steadyspec:apply <change-id>\` — implement slice-by-slice with drift gates.
-- \`/steadyspec:verify <change-id>\` - run a trust checkpoint before archive or handoff.
-- \`/steadyspec:archive <change-id>\` - close with review + doc-sync + confirmed_by + durable truth gates.
-
-Internal: skills under \`${path.relative(project, plan.skillsDir).replace(/\\/g, "/")}\` (verb-flows: \`steadyspec-<verb>-flow\`; primitives: \`steadyspec-<name>\`).
-Substrate state: \`${path.relative(project, substrateFile).replace(/\\/g, "/")}\` (${substrate.note}).
-Adoption guidance: \`${entrySkill}\`. Workflow router: \`${routerSkill}\`.
+Software work uses SteadySpec ${manifest.version}. Start with
+\`${routerSkill}\` in \`${path.relative(project, plan.skillsDir).replace(/\\/g, "/")}\`.
+Ordinary work proceeds from the request through implementation and relevant checks.
+Lightweight process keeps the same intended usefulness. Inspect the actual use and
+next producer's work, choose checks from that task, and repair in-scope mismatches
+before delivery. Explain material production or maintenance tradeoffs.
+Use a formal change only when requested or needed for a concrete coordination risk.
+Existing user authorization carries through implementation, repair, and completion.
+Read \`${path.relative(project, substrateFile).replace(/\\/g, "/")}\` for the software
+change location. Shared method and artifact contracts are installed in
+\`.steadyspec/reference/\`. Game-design discussion and documents remain with GameSpec.
 `;
 
   if (fs.existsSync(plan.instructionFile)) {
@@ -728,16 +764,9 @@ function writeCrossReviewGitignore(project, args) {
 }
 
 function printQuickStart(project, plans, substrate) {
-  const verbsPath = plans[0].runtime === "claude" ? "/steadyspec:explore" : "(invoke `steadyspec-explore-flow` skill)";
-  console.log("");
-  console.log("Done.");
-  console.log("");
-  console.log("Next steps:");
-  console.log(`  - Try \`${verbsPath}\` to see the project status.`);
-  console.log(`  - Or \`${plans[0].runtime === "claude" ? "/steadyspec:propose" : "(invoke `steadyspec-propose-flow`)"} <intent>\` to record new work.`);
-  console.log(`  - Run \`${plans[0].runtime === "claude" ? "/steadyspec:verify" : "(invoke `steadyspec-verify-flow`)"} <change-id>\` for a trust checkpoint before archive or handoff.`);
-  console.log(`  - Substrate: ${substrate.primary === "openspec" ? "openspec/" : "docs/changes/"}.`);
-  console.log(`  - To remove SteadySpec from this project, see QUICKSTART.md "Uninstall" section.`);
+  console.log("\nInstalled. Continue with the current task using steadyspec-workflow.");
+  console.log(`Skills: ${plans.map((plan) => path.relative(project, plan.skillsDir).replace(/\\/g, "/")).join(", ")}`);
+  console.log(`Software substrate: ${substrate.primary}`);
 }
 
 async function main() {
@@ -907,7 +936,9 @@ async function main() {
   console.log(`substrate: ${substrate.note}`);
 
   const plans = runtimes.map((runtime) => preflight(runtime, project, source, manifest, args.force));
+  preflightSharedReferences(root);
 
+  installSharedReferences(project, root, args.dryRun);
   ensureSubstrateDir(project, substrate, args.dryRun);
   installDocsSubstrateContract(project, root, substrate, args.dryRun);
 
@@ -919,6 +950,7 @@ async function main() {
     installClaudeWorkflows(plan, root, manifest, args.dryRun);
     installCodexAgents(plan, root, manifest, args.dryRun);
     injectInstructionBlock(plan, project, manifest, substrate, substrateFile, args.dryRun);
+    if (args.force) removeLegacyEntrypoints(project, plan, manifest, args.dryRun);
   }
 
   writeSubstrateState(substrateFile, substrate, args.dryRun);

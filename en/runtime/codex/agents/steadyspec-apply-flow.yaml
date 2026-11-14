@@ -1,4 +1,4 @@
 interface:
   display_name: "SteadySpec Apply"
-  short_description: "Implement a governed change with scoped correction"
-  default_prompt: "Use $steadyspec-apply-flow to complete this change within its authorized boundary, reusing correct code and preserving valid work during diagnosis."
+  short_description: "Apply delegated software work"
+  default_prompt: "Use $steadyspec-apply-flow with the current request and task context."

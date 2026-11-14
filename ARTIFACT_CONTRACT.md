@@ -1249,20 +1249,24 @@ Each completed slice in `evidence.md` must use this table shape:
 
 Workflow-authored evidence with these fields uses `schemaVersion: 2`. Existing
 schema-v1 evidence remains readable but has a Technical Assurance gap until an
-Agent reruns the completed proof and negative control. Fallback is residual
-risk, not full proof.
+Agent observes the completed proof and negative control. One test suite or
+command may cover both; identify the negative case and observed rejection. A
+different command string is not evidence of different behavioral coverage.
+Fallback is residual risk, not full proof.
 
 ## Grill Question Schema
 
 `GRILL_QUESTION_SCHEMA` must require:
 
 - `question`
+- `category`
 - `recommendedAnswer`
 - `resolvedBranch`
 
-It must also expose `category` as an enum so downstream artifacts can distinguish
-boundary, evidence, stop-condition, non-goal, safety, dependency, and other
-questions.
+`category` is an enum distinguishing boundary, evidence, stop-condition, non-goal,
+safety, dependency, and other questions. Routing consumes that semantic category
+and branch, not English words inside the question or confidence scores. Unanswered
+required questions and unresolved blockers remain visible after consensus.
 
 ## Debate Findings Schema
 

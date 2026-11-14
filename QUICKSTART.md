@@ -86,7 +86,7 @@ change incompatibly under a new `protocolVersion`.
 
 ## Source-only install
 
-SteadySpec `1.0.0-dev.1` is a source-only development candidate and is **not published to
+SteadySpec `1.0.0-dev.4` is a source-only development candidate and is **not published to
 the npm registry**. Do not run a
 registry install or `npx steadyspec`; an unqualified registry package is not a
 supported distribution of this project. Install only from the official source
@@ -104,9 +104,13 @@ git rev-parse HEAD
 node --version  # must be 18 or newer
 npm test        # scoped behavior regressions
 npm pack
-npm install --global .\steadyspec-1.0.0-dev.1.tgz
+npm install --global .\steadyspec-1.0.0-dev.4.tgz
 steadyspec --help
 ```
+
+The installer includes `.steadyspec/reference/` with the method, product, artifact,
+and assurance contracts. Skill links resolve to these project-local sources.
+`--runtime claude` preserves Codex entries; migrate them with a Codex install.
 
 Then enter the target project and preview the exact installation before writing:
 
@@ -116,23 +120,23 @@ steadyspec init --runtime codex --substrate docs --dry-run
 steadyspec init --runtime codex --substrate docs
 ```
 
-Use `--runtime claude` or `--substrate openspec` when those are the intended
-runtime/substrate. Do not add `--force` until the dry run has shown which
-existing SteadySpec-owned files would be replaced.
+Use `--runtime claude` for Claude. Codex skills install to `.agents/skills/`;
+Claude uses `.claude/skills/`. Commands and launcher descriptors delegate to
+the shared skills. Runtime detection recognizes `.agents`, `.codex`, and `.claude`.
 
-### Agent-assisted installation contract
+For an authorized update, run `steadyspec init --force` in the project, keeping
+its configured substrate. This replaces SteadySpec skills, refreshes the managed
+instruction block, and removes superseded `.codex/skills/steadyspec-*` and
+`source-command-steadyspec-*` entries. Other skills and project instructions remain.
+The same update instruction is sufficient authorization for these owned files.
 
-Ask the agent to use the same commands above. It must report the Git remote,
-exact commit SHA, validation result, tarball name, and `steadyspec --help`
-result. It must stop for user confirmation if the target already contains
-SteadySpec files, runtime/substrate selection is ambiguous, or `--force` would
-be required. Agent-assisted installation is not a second opaque installer.
+If the substrate has not been selected and multiple choices exist, choose the
+project's actual software change location. Docs mode installs its contract and
+templates under `.steadyspec/substrates/docs/`.
 
-Auto-detects `.claude/` or `.codex/` in your project. Pass `--runtime claude` or `--runtime codex` to override. If both `openspec/` and `docs/changes/` exist, init prompts which substrate is canonical (`--substrate openspec` or `--substrate docs` to bypass the prompt). For docs-mode projects, `init` also installs a structural contract and templates under `.steadyspec/substrates/docs/`.
+## Candidate recovery for governed changes
 
-## Automatic Candidate recovery inside apply
-
-A plain apply delegation defaults to sticky `auto`: the Agent does not ask again
+For an adopted Level 2-3 change, apply defaults to `auto`: the Agent does not ask again
 between slices or after an ordinary implementation failure. Before RED, apply
 captures exact bytes (including pre-existing dirty bytes) or absence for every
 declared implementation file. The local transaction lives under the Git-ignored
@@ -628,7 +632,7 @@ npm uninstall -g steadyspec
 # From the verified target project root, inspect exact targets before removal.
 Get-ChildItem -LiteralPath .claude\skills -Filter 'steadyspec-*' -ErrorAction SilentlyContinue
 Get-ChildItem -LiteralPath .claude\workflows -Filter 'steadyspec-*' -ErrorAction SilentlyContinue
-Get-ChildItem -LiteralPath .codex\skills -Filter 'steadyspec-*' -ErrorAction SilentlyContinue
+Get-ChildItem -LiteralPath .agents\skills -Filter 'steadyspec-*' -ErrorAction SilentlyContinue
 Get-Item -LiteralPath .claude\commands\steadyspec -ErrorAction SilentlyContinue
 Get-Item -LiteralPath .steadyspec -ErrorAction SilentlyContinue
 

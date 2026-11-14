@@ -23,7 +23,9 @@ Use when direction can fork, the boundary is risky, or the user asks for debate/
 5. Proposer defends before changing position.
 6. Main agent moderates: map each objection to accepted, rejected, or carried forward.
    If positions stall, propose a third direction or smaller reframing.
-7. Run a second round when the decision affects architecture, public behavior, data, security, or migration.
+7. Run another round only for a remaining material disagreement or new evidence
+   that could change the decision. Combine related direction and boundary issues
+   in one pass. Risk labels and touching an interface do not impose a round count.
 8. Before findings, run an expert blind-spot pass:
    - same-model or shared-training limits
    - missing domain expert view

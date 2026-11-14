@@ -932,7 +932,6 @@ function wrongShortcutRejectionIsBound(entry) {
   const negativeControl = match[1].trim()
   const observation = match[2].trim()
   return !unfinishedTechnicalEvidenceValue(negativeControl)
-    && negativeControl !== String(entry?.proofCommand || "").trim()
     && !unobservedWrongShortcutValue(observation)
 }
 
@@ -1617,6 +1616,12 @@ let checkpoint = await agent(
 
    Gates:
    1. Output-vs-authorized-outcome and hard-constraints: pass/gap/blocked.
+      Apply the shared steadyspec-review-against-intent guidance. Reconstruct
+      the user's or next producer's task from the original request and relevant
+      source/product; compare the actual use and affected continuation actions
+      independently of the implementation's own tests. Detect lost capabilities
+      and work shifted to the user. Investigate gaps and repair authorized
+      mismatches yourself; put consequential tradeoffs in existing findings.
    2. Grounding Match: pass/gap/blocked, separate from Intent Match and Evidence
       Credibility. It cannot pass when the contract is not activated, the state
       is not reconciled, a parallel or superseded candidate path remains, or an
@@ -1634,7 +1639,7 @@ let checkpoint = await agent(
       observation is Agent-owned work and routes to continue, not a request
       for the human to read all generated code.
    6. Risk routing review: pass/misclassified/blocked. Hard high-risk triggers
-       from ARTIFACT_CONTRACT.md cannot be downgraded by Agent judgment and
+       from .steadyspec/reference/ARTIFACT_CONTRACT.md cannot be downgraded by Agent judgment and
        remain must-read. "high" alone is not a pending user decision: reversible
        work explicitly covered by ready Delegated Decisions may remain
        Agent-owned. List a pending user decision only for user/shared ownership,

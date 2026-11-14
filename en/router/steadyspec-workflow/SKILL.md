@@ -9,6 +9,9 @@ Select the path for the current task, not the size or ambition of the project.
 Follow an explicit user choice or applicable project policy. Otherwise use
 Level 1 for ordinary maintained work, Level 0 for disposable exploration.
 Read the adoption guide only when a consequential risk makes the level unclear.
+Working depth changes process overhead, not the intended usefulness or completion
+standard. Judge effects on the user's actual work; a small diff or convenient
+test does not make a change to production or maintenance merely routine.
 
 ## Light path: Levels 0-1
 
@@ -16,10 +19,11 @@ Use the request, existing issue, or current task as the intent carrier.
 Do not require a change ID, proposal directory, Grounding packet, Candidate
 transaction, trust checkpoint, or archive just to route the task.
 
-Resolve consequential ambiguity and inspect the relevant existing code.
-Use `steadyspec-apply` for implementation. Report the result, the meaningful
-check actually performed, and any remaining limitation. When the requested
-outcome is met, finish; do not generate phase records after the fact.
+Investigate the intended use and next producer's work from the request and
+relevant product/source. Use `steadyspec-apply` to implement and observe that
+work through its actual entry. Detect and repair in-scope mismatches yourself;
+do not delegate discovery to the user. Report the useful result and material
+tradeoffs. Finish when that outcome is met, without extra phase records.
 
 ## Full governed path: Levels 2-3
 

@@ -5,9 +5,11 @@ description: Verify a recorded SteadySpec change against authorized intent and c
 
 # Verify
 
-For Level 0-1, check the requested result and relevant evidence, report limits,
-and finish. Do not create a trust checkpoint or archive requirement solely to
-use this skill. The following is the full governed path.
+At every level, use `steadyspec-review-against-intent` to compare the result
+with the original request and intended use/continuation actions, independently
+of the implementation's own tests. Investigate and repair authorized in-scope
+mismatches yourself. For Level 0-1, report the useful result, material tradeoffs,
+and specific remaining gaps, then finish. The following is the governed path.
 
 ## Read the current work
 
@@ -31,8 +33,9 @@ Assess these dimensions separately:
   resolve. Human approval records authority, not technical truth.
 - Evidence Credibility: evidence supports its actual claim and coverage.
   Fallback or an unperformed check cannot be called proof.
-- Technical Assurance: current passing evidence reaches the real product entry
-  point and records an observed rejection of a plausible wrong shortcut.
+- Technical Assurance: current evidence reaches the entry used for the intended
+  task and its affected continuation actions, and observes rejection of a plausible
+  wrong shortcut. A script chosen by the implementation does not define that task.
 - Risk Routing Review: consequential risks remain visible. High risk does not
   automatically imply a pending human decision when reversible work is delegated.
 - Debt/Fallback Visibility: remaining limits are explicit and do not intersect

@@ -1,6 +1,7 @@
 # Governed Proposal Path
 
-Use this path when a normal proposal would be too loose because direction, boundary, validation, or architecture can drift.
+Use only after `steadyspec-workflow` selects Level 2-3. This reference describes
+that path; it does not upgrade ordinary work by itself. Reuse valid prior findings.
 
 1. Derive the exact substrate/change base/change ID/active root and run the
    code-owned `steadyspec delegation-path-check` before writing any findings or
@@ -17,9 +18,11 @@ Use this path when a normal proposal would be too loose because direction, bound
    fresh and there are zero unresolved grounding findings. Bind the returned
    fingerprint in `## Grounding Readiness`.
 5. Run `steadyspec-grill` if the plan has unresolved decision dependencies.
-6. Run `steadyspec-debate` for direction.
-7. Run a second boundary debate focused on scope, touched layers, evidence, stop conditions, and non-goals.
-8. Write findings before proposal artifacts:
+6. Use `steadyspec-debate` when a specific unresolved direction, boundary, or
+   proof question would benefit from challenge, or when explicitly requested.
+   Combine related questions in one pass. A second pass needs a remaining
+   material disagreement or new evidence; no fixed round count applies.
+7. Write findings before proposal artifacts:
    - direction findings
    - historical constraints and context gaps
    - grilled decision dependencies
@@ -28,14 +31,14 @@ Use this path when a normal proposal would be too loose because direction, bound
    - parked long-tail concerns
    - unresolved items
    - evidence requirements
-9. Generate proposal/design/spec/tasks or equivalent substrate artifacts from findings.
-10. In the proposal, distinguish Authorized Outcome, Hard Constraints,
+8. Generate proposal/design/spec/tasks or equivalent substrate artifacts from findings.
+9. In the proposal, distinguish Authorized Outcome, Hard Constraints,
    Challengeable Assumptions, Proposed Means, and Delegated Decisions. Bind
    every consequential challenge to an owner and resolution. `needs-human`
    remains an honest proposal state and blocks apply; it must not be collapsed
    into confident intent prose.
    Do not let artifacts exceed findings or erase rejected alternatives future agents may repeat.
-11. Verify every high-impact decision traces to findings and the compact
+10. Verify every high-impact decision traces to findings and the compact
     grounding gate still matches the ready proposal.
 
 Report findings, artifact locations, key boundary, stop conditions, unresolved risks, and readiness for `steadyspec-apply`.

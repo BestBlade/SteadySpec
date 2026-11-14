@@ -128,7 +128,7 @@ v0.4 增加了两条有边界的能力。第一，docs 模式现在有 SteadySpe
 
 看 [QUICKSTART.md](QUICKSTART.md) 了解安装、五个动词和手动卸载清单。下面是方向性介绍。
 
-`1.0.0-dev.1` 是仅源码的开发候选，**尚未发布，也没有发布到 npm registry**。
+`1.0.0-dev.4` 是仅源码的开发候选，**尚未发布，也没有发布到 npm registry**。
 不要运行 registry 安装，也不要使用 `npx steadyspec`；同名 registry 包不
 属于本项目支持的分发面。只从官方 GitHub 仓库取得源码，并固定到可信 commit。
 
@@ -140,7 +140,7 @@ git remote get-url origin
 git rev-parse HEAD
 npm test
 npm pack
-npm install --global .\steadyspec-1.0.0-dev.1.tgz
+npm install --global .\steadyspec-1.0.0-dev.4.tgz
 
 Set-Location D:\path\to\my-project
 steadyspec init --runtime codex --substrate docs --dry-run
@@ -250,7 +250,7 @@ SteadySpec 采用源码分发。升级时切换到新的可信 tag/commit，重�
 
 ## 稳定性
 
-`1.0.0-dev.1` 是仅源码的开发候选。完整治理的执行、候选失效、
+`1.0.0-dev.4` 是仅源码的开发候选。完整治理的执行、候选失效、
 Grounding v3、Assurance protocol、
 schema、conformance catalog 和参考进程仍是有边界或实验性的表面；1.0 前可以通过新的 `protocolVersion`
 发生不兼容变化，并必须记录在 [CHANGELOG.md](../CHANGELOG.md)。以下规范的

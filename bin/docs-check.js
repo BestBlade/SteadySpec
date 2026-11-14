@@ -176,14 +176,15 @@ function evidenceSupportsTechnicalAssurance(changeDir) {
     || /^(?:none|n\/a|tbd|todo|<.*>)$/i.test(String(value).trim())
     || /<[^>\r\n]+>/.test(String(value))
     || String(value).includes("evidence-migration-unavailable");
+  if (proofCommands.some(unfinished)) errors.push("proof-command-unfinished");
   if (entries.some(unfinished)) errors.push("real-entry-point-unfinished");
-  if (rejections.some((value, index) => {
+  if (rejections.some((value) => {
     if (unfinished(value)) return true;
     const match = String(value).match(/\bcheck\s*:\s*([\s\S]+?)\s*;\s*observed\s*:\s*([\s\S]+)$/i);
     if (!match) return true;
     const negativeControl = match[1].trim();
     const observation = match[2].trim();
-    return unfinished(negativeControl) || negativeControl === String(proofCommands[index] || "").trim()
+    return unfinished(negativeControl)
       || unfinished(observation) || /^(?:not observed|unknown|unavailable)\b/i.test(observation);
   })) {
     errors.push("wrong-shortcut-rejection-not-observed");

@@ -75,3 +75,52 @@ test('shipped workflow parses with its host-provided async execution contract', 
     assert.doesNotThrow(() => new AsyncFunction('args', 'agent', 'phase', 'log', script.replace('export const meta', 'const meta')), file);
   }
 });
+
+
+test('one suite can prove the intended behavior and reject a wrong shortcut without weakening observation requirements', () => {
+  const check = new Function(`${source.slice(0, source.indexOf('// === Main ===')).replace('export const meta', 'const meta')}\nreturn { technicalVerificationErrors, wrongShortcutRejectionIsBound, candidateProofErrors };`)();
+  const command = 'node --test editor-persistence.test.js';
+  const value = { sliceIndex: 1, proofCommand: command, realEntryPoint: 'Editor edit/save/reopen',
+    wrongShortcut: 'regeneration discards a saved edit', wrongShortcutCheck: command,
+    wrongShortcutObservation: 'saved-edit case retained the edit; the discard-edit negative fixture was rejected' };
+  assert.deepEqual(check.technicalVerificationErrors(value, 1, command), []);
+  const definition = { ...value, candidateStrategy: 'repair the existing persistence owner' };
+  assert.deepEqual(check.candidateProofErrors(definition, ['editor.js'], { errors: [] }), []);
+  assert.ok(check.candidateProofErrors({ ...definition, wrongShortcutCheck: '' }, ['editor.js'], { errors: [] }).includes('wrong-shortcut-check-unfinished'));
+  const entry = { proofCommand: command, wrongShortcutRejection: `discarded edit; check: ${command}; observed: ${value.wrongShortcutObservation}` };
+  assert.equal(check.wrongShortcutRejectionIsBound(entry), true);
+  assert.ok(check.technicalVerificationErrors({ ...value, wrongShortcutObservation: 'not observed' }, 1, command).includes('wrong-shortcut-rejection-unobserved'));
+  assert.equal(check.wrongShortcutRejectionIsBound({ ...entry, wrongShortcutRejection: `check: ${command}; observed: unknown` }), false);
+  const verify = fs.readFileSync(path.resolve(__dirname, '../en/runtime/claude/workflows/steadyspec-verify.js'), 'utf8');
+  const verification = new Function(`${verify.slice(verify.indexOf('// BEGIN EVIDENCE CONTINUITY PURE'), verify.indexOf('// END EVIDENCE CONTINUITY PURE'))}\nreturn wrongShortcutRejectionIsBound;`)();
+  assert.equal(verification(entry), true);
+});
+
+
+test('the docs verification entry accepts a shared proof command only with an observed negative case', (t) => {
+  const os = require('node:os');
+  const { checkDocsChange } = require('../bin/docs-check');
+  const change = fs.mkdtempSync(path.join(os.tmpdir(), 'steadyspec-shared-proof-'));
+  t.after(() => fs.rmSync(change, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(change, 'trust-checkpoint.md'), `schemaVersion: 1
+## Trust Checkpoint
+| Field | Value |
+|---|---|
+| Change | ${path.basename(change)} |
+| Technical Assurance | pass |
+`);
+  const evidence = (observation) => fs.writeFileSync(path.join(change, 'evidence.md'), `schemaVersion: 2
+## Slice 1
+| Field | Value |
+|---|---|
+| Proof Command | node --test persistence.test.js |
+| Result | pass |
+| Real Entry Point | Editor save and reopen |
+| Wrong Shortcut Rejection | discard edits; check: node --test persistence.test.js; observed: ${observation} |
+`);
+  const assuranceErrors = () => checkDocsChange(change, 'verify').results.filter(item => item.code.endsWith('TECHNICAL_ASSURANCE_UNSUPPORTED'));
+  evidence('negative fixture discarding the edited value failed at reopen');
+  assert.deepEqual(assuranceErrors(), []);
+  evidence('not observed');
+  assert.ok(assuranceErrors().some(item => item.message.includes('wrong-shortcut-rejection-not-observed')));
+});

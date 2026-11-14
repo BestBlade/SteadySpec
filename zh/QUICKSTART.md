@@ -72,7 +72,7 @@ protocol/schema/conformance 在 1.0 前都是实验性表面，可能通过新�
 
 ## 安装
 
-`1.0.0-dev.1` 是仅源码的开发候选，**尚未发布，也没有发布到 npm registry**。
+`1.0.0-dev.4` 是仅源码的开发候选，**尚未发布，也没有发布到 npm registry**。
 不要运行 registry 安装，也不要使用 `npx steadyspec`。只从官方 GitHub
 仓库取得源码并固定到可信 commit，然后验证、打包并安装本地 tarball：
 
@@ -86,7 +86,7 @@ git rev-parse HEAD
 node --version  # 必须为 18 或更高
 npm test        # 只做 CLI 入口 smoke
 npm pack
-npm install --global .\steadyspec-1.0.0-dev.1.tgz
+npm install --global .\steadyspec-1.0.0-dev.4.tgz
 steadyspec --help
 ```
 
@@ -98,12 +98,13 @@ steadyspec init --runtime codex --substrate docs --dry-run
 steadyspec init --runtime codex --substrate docs
 ```
 
-如果由 Agent 协助安装，它必须执行同一组可见命令，并报告 remote URL、
-commit SHA、验证结果、tarball 名称和 `steadyspec --help` 结果。发现已有
-SteadySpec 文件、runtime/substrate 冲突或需要 `--force` 时，必须停下来
-交给人确认，不能把 Agent 辅助安装变成另一条不透明通道。
+已授权升级时，直接在项目中执行 `steadyspec init --force`，沿用已有 substrate。
+安装器更新自身技能和托管指引块，清理旧 `.codex/skills/steadyspec-*` 与
+`source-command-steadyspec-*` 副本。用户已经授权的更新无需再次确认。
 
-会自动检测你项目里的 `.claude/` 或 `.codex/`。传 `--runtime claude` 或 `--runtime codex` 手动指定。如果同时有 `openspec/` 和 `docs/changes/`，init 会问你哪个是正式介质（`--substrate openspec` 或 `--substrate docs` 可跳过提问）。docs 模式项目还会安装 `.steadyspec/substrates/docs/` 下的结构契约和模板。
+Codex 技能统一安装到 `.agents/skills/`，Claude 使用 `.claude/skills/`。
+命令和启动描述只调用共同技能。自动检测支持 `.agents/`、`.codex/`、`.claude/`。
+若项目尚未选定软件变更载体，且存在多个实际选项，再确定本次使用的载体。
 
 ## apply 内部的自动 Candidate 恢复
 
@@ -309,7 +310,7 @@ npm uninstall -g steadyspec
 # 先确认当前目录确实是目标项目根目录，并列出精确目标。
 Get-ChildItem -LiteralPath .claude\skills -Filter 'steadyspec-*' -ErrorAction SilentlyContinue
 Get-ChildItem -LiteralPath .claude\workflows -Filter 'steadyspec-*' -ErrorAction SilentlyContinue
-Get-ChildItem -LiteralPath .codex\skills -Filter 'steadyspec-*' -ErrorAction SilentlyContinue
+Get-ChildItem -LiteralPath .agents\skills -Filter 'steadyspec-*' -ErrorAction SilentlyContinue
 Get-Item -LiteralPath .claude\commands\steadyspec -ErrorAction SilentlyContinue
 Get-Item -LiteralPath .steadyspec -ErrorAction SilentlyContinue
 

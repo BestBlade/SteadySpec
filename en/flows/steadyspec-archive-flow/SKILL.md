@@ -5,6 +5,13 @@ description: SteadySpec archive verb. Close a change with no silent close - runs
 
 # archive-flow
 
+For Level 0-1, close the requested completed work in its existing carrier after
+reviewing the intended use via `steadyspec-review-against-intent` and syncing
+relevant documentation. Reuse prior authorization.
+Ordinary completion needs no new archive packet or trust checkpoint. Continue
+below only for a governed change that adopted this archive procedure.
+
+
 One of SteadySpec's five outward verbs: explore -> propose -> apply -> verify -> archive. This skill is an orchestration of primitives, not a primitive itself. It describes *what to do at this phase*; the agent loads primitive skills (whose own descriptions filter selection) as the orchestration progresses.
 
 ## When this verb runs

@@ -165,7 +165,20 @@ Additional vocabulary (working medium, unit of work, finalized record) is define
 
 ### Mechanism
 
-Before producing output, write the intent in a form that can later be checked. The intent record does not need to be large. It needs to name the desired change, the boundary of the work, the evidence expected before completion, and the stop condition.
+Establish the intended result from the request and relevant current product,
+source, and working practices. The existing request or issue can carry it.
+Determine what the intended user or next producer needs to accomplish through
+which real entry point, and which qualities or choices make the result useful.
+The Agent investigates these facts rather than asking the human to reconstruct
+the system or discover the mismatch after delivery. Where no working path exists,
+choose a reasonable reversible approach and explain consequential assumptions.
+
+Choose implementation and evidence against that task. Tool familiarity, easy
+code generation, or readily available tests may reduce cost when they preserve
+the outcome. They cannot redefine it. When a choice changes the editing source,
+production entry, later maintenance, or a required experience, explain the
+concrete effect and a suitable alternative in the current work. Resolve delegated
+choices; ask only for an unresolved choice outside existing authority.
 
 For consequential work in an existing system, a clear intent is necessary but
 not sufficient for implementation readiness. Before proposed means become
@@ -315,10 +328,13 @@ distinguished without risking someone else's work.
 
 ### Progress and process cost
 
-Ordinary maintained work defaults to a light task-and-proof path. The request or
-existing issue may carry intent; full change packets are conditional on actual
-coordination, authority, or irreversible risk. Project size, missing paperwork,
-and a failed test do not alone justify escalation. Respect explicit project policy.
+Ordinary maintained work defaults to a light task-and-proof path. Light means
+less process, with the same intended usefulness and completion standard. Classify
+by the effects on the user's work and existing commitments, not the size of the
+diff or how easily the Agent can implement and test it. Full change packets are
+conditional on actual coordination, authority, or irreversible risk. Investigating
+and correcting an in-scope mismatch remains Agent work within the light path.
+Respect explicit project policy.
 
 Each additional check, backup, document, or review needs a concrete failure it
 addresses and a result that could change the next decision. This is a selection
@@ -330,9 +346,24 @@ remaining risks rather than manufacturing more tasks to appear cautious.
 
 ### Mechanism
 
-After producing output, review against the original intent. Do not let attractive output, passing checks, or reviewer preference replace the question: did this satisfy the intent and boundaries?
+Review the result from the original request and the intended user's or next
+producer's task, independently of the implementation's own tests and success
+criteria. Inspect what the delivered result actually lets them do and detect
+lost capabilities, shifted work, or changed production assumptions yourself.
 
-This prevents validation drift: evidence proves one thing, but the team uses it to claim a broader truth.
+Observe the materially affected behavior through its intended use path. For
+authoring work, that may include editing the source, saving, reopening, and
+retaining the change through regeneration or build. A helper script can support
+that observation; it cannot stand in for an editing workflow merely because it
+is convenient to execute. Use only the operations relevant to the change and
+reuse unaffected evidence. Investigate an unavailable observation or find another
+way to observe the same behavior; keep the specific remaining gap visible.
+
+Repair in-scope discrepancies before delivery. Explain consequential choices
+through their effect on actual work, and show the result in an appropriate form.
+User feedback and taste decisions complement this work; the human is not the
+first-line tester of Agent-detectable mismatches. Apply this within existing
+implementation and review, without another form, approval, or reviewer requirement.
 
 ### Example In Software SDD
 

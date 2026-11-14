@@ -5,6 +5,14 @@ description: SteadySpec propose verb. Writes a proposal artifact with hardened i
 
 # propose-flow
 
+For ordinary work, use `steadyspec-propose` to plan around the intended user's
+or next producer's actual task. Inspect relevant product/source yourself, choose
+evidence for that task, and explain material workflow or capability tradeoffs in
+the existing carrier, then finish. A proposal request alone
+does not select Level 2-3. Use the rest of this flow only for an explicitly
+selected governed change or a concrete risk requiring that coordination.
+
+
 One of SteadySpec's five outward verbs: explore -> propose -> apply -> verify -> archive. This skill is an orchestration of primitives, not a primitive itself. It describes *what to do at this phase*; the agent loads primitive skills (whose own descriptions filter selection) as the orchestration progresses.
 
 ## When this verb runs
@@ -14,7 +22,7 @@ One of SteadySpec's five outward verbs: explore -> propose -> apply -> verify ->
 - User says "write the proposal", "write the spec", "create the change", "let's commit to this plan", or equivalent phrasing.
 - User just finished a topical `explore-flow` and signals readiness — explore-flow's hand-off lands here.
 
-## Inputs to gather before writing
+## Inputs for the selected governed path
 
 1. The intent string (the user's own words for what this change is about). It
    is source material, not yet proof that Authorized Outcome, Hard Constraints,
@@ -23,9 +31,9 @@ One of SteadySpec's five outward verbs: explore -> propose -> apply -> verify ->
 3. The next change number for the substrate (NNN), and the slug derived from the intent.
 4. Project history relevant to the intent: prior changes mentioning related code areas, modules, or keywords. Read substrate's archive index, not the full archive.
 5. Existing responsibility records for related changes: decision ledger entries, accepted debt, fallback, and high-risk decisions that may constrain this proposal.
-6. Classify governance/work class. Level 0-1 retains the light task-and-proof
-   path. Every Level 2-3 proposal runs the Grounding phase; unclear history is
-   only one optional part of that repository reading.
+6. Use the governance level selected by `steadyspec-workflow` and classify its
+   existing-system, greenfield, or non-code work class. Every Level 2-3 proposal
+   runs Grounding; unclear history is only one optional part of that reading.
 
 Once the substrate, change ID, code-derived base, and active root are known,
 run `steadyspec delegation-path-check --change-id <id> --substrate
@@ -76,7 +84,7 @@ this reversible hardening pass; do not ask for a mode choice. Stop only for a
 source-irreducible product, domain, risk, or authority decision.
 
 The hardening pass MUST produce a delegation boundary as defined by
-`ARTIFACT_CONTRACT.md`: Authorized Outcome, Hard Constraints, Challengeable
+[ARTIFACT_CONTRACT.md](../../../ARTIFACT_CONTRACT.md): Authorized Outcome, Hard Constraints, Challengeable
 Assumptions, Proposed Means, Delegated Decisions, Challenge Resolution, and
 Delegation Status. Challenge factual assumptions and proposed means even when
 the user supplied them. Do not silently rewrite the Authorized Outcome or Hard
@@ -91,9 +99,9 @@ must read back the target and heading inside the change, and docs mode also
 enforces that deterministically. The Agent cannot cite itself as authority for
 changing those layers.
 
-If grill, debate, or cross-agent review could apply and no project default is
-clear, ask which Agent Collaboration Mode to use before starting long-running
-work: `solo`, `grill`, `cross-review`, or `debate`. `solo` means no auxiliary
+Use the primary agent by default. Add grill, debate, or cross-agent review when
+requested or useful for a specific unresolved decision within authorized resources.
+A tool's availability alone does not require a mode question. `solo` means no auxiliary
 agent claim is made. `grill` preserves question-driven hardening output.
 `cross-review` uses `steadyspec cross-review` in `design` or `review` mode and
 must preserve `raw.md`, complete `moderation.md`, and keep finding IDs tied to
@@ -105,16 +113,20 @@ direction forks; real debate-mode reviewer execution requires
 2. **Create initial responsibility records.** Before debate routing, draft decision ledger entries for meaningful proposal decisions: scope, non-goals, proof strategy, interface/runtime behavior, accepted uncertainty, and any user-owned value/risk call. Each entry records owner (`agent` / `user` / `shared`), risk level, risk basis, reversibility, proof signal, override path, alternatives, and status.
 3. **Route risk.** High-risk decisions must be user-visible. The agent may
    classify extra decisions as medium/high, but may not downgrade the hard
-   triggers in `ARTIFACT_CONTRACT.md`. A hard trigger is must-read, not
+   triggers in [ARTIFACT_CONTRACT.md](../../../ARTIFACT_CONTRACT.md). A hard trigger is must-read, not
    automatically user-owned: keep reversible technical work Agent-owned when
    ready Delegated Decisions unambiguously cover it. Route to the user only for
    an outcome/hard-constraint change, undelegated acceptance or risk authority,
    an irreversible external effect, or an unsafe recovery boundary.
-4. **Detect debate-needed conditions.** Run debate when ANY of:
-   - **fork**: grill found two or more candidate directions both supported by evidence
-   - **high-risk area**: intent touches architecture, data model, public api, migration, or security
-   - **boundary not sharp**: grill resolved direction, but the implementation boundary (which files / layers / interfaces are in scope vs out) is not yet clear enough that apply will provably stay inside
-   SKIP debate if the change is trivial: single-file edit, doc-only change, or local cleanup with no interface contact. Trivial changes do not need debate even if they touch a high-risk area; size and reach are the discriminator.
+4. **Detect debate-needed conditions.** Use the actual unresolved decision:
+   competing supported directions, an implementation boundary still unclear
+   after source investigation, or an unresolved proof/safety question that
+   challenge can help settle. Explicit user/project debate requirements apply.
+   High risk requires appropriate attention and authority handling, not an
+   automatic debate. Neither keywords nor file count determine this choice.
+   Consensus confidence cannot erase unresolved facts, blockers, or human-owned
+   decisions. Combine related issues; repeat only for remaining material
+   disagreement or new evidence.
 5. **If debate needed**, the situation calls for `steadyspec-debate` - surface this; let the agent reach for debate based on its description. Debate's role here is dual: settle direction AND/OR sharpen implementation boundary. Debate closes with `findings.md` (or equivalent finding record per substrate convention).
    - **WINDOWS V0.5:** If the change has a concrete artifact directory and the risk is specifically same-model blind spot or cross-model pressure, use the opposite peer: Codex host runs `steadyspec cross-review --change <change-id-or-path> --reviewer claude --mode design --run`; Claude host runs the same command with `--reviewer codex --experimental-codex`. A same-host second pass is not cross-review evidence.
    - **WINDOWS V0.5:** If `.steadyspec/cross-review.json` has `mode: advisory`, first run `steadyspec cross-review --change <change-id-or-path> --mode design --advice --json`. Treat `recommended: true` as a prompt to run the explicit Level 1 command, not as a completed review.

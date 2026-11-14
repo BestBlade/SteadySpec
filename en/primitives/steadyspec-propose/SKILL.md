@@ -1,9 +1,17 @@
 ---
 name: steadyspec-propose
-description: Create SDD proposal artifacts from clear intent. Use when the problem, boundary, and evidence expectations are clear enough to record proposal, design, spec, issue, or task artifacts; use the governed proposal path when direction or implementation boundary is risky.
+description: Create SDD proposal artifacts from clear intent. Use when the problem, boundary, and evidence expectations are clear enough to record proposal, design, spec, issue, or task artifacts; use the governed proposal path after steadyspec-workflow selects it.
 ---
 
 # SDD Propose
+
+For Level 0-1, derive the intended use and next producer's task from the request
+and relevant product/source. Choose an approach and an observation of that task;
+implementation convenience cannot select a narrower outcome. Explain material
+effects on editing sources, production entry, experience, and maintenance in the
+existing plan. Investigate facts and resolve delegated choices yourself. Reuse
+existing context and finish there; the structured procedure below is for Level 2-3.
+
 
 Method link: This skill implements [METHOD.md](../../../METHOD.md) section 1, Intent Before Production, applied to software SDD.
 
@@ -35,8 +43,8 @@ cannot self-authorize them.
    This is path readback at check time, not hostile-host attestation or
    post-check race prevention.
 3. Read existing context and prior decisions.
-4. Classify the work as Level 0-1 light or Level 2-3 full governed. For full
-   governed work, run the Grounding phase before writing ready proposed means:
+4. For the Level 2-3 path already selected by `steadyspec-workflow`, run the
+   Grounding phase before writing ready proposed means:
    use `steadyspec-context-archaeology` to create compact Grounding Contract v3,
    source-bind the candidate responsibility and strongest competitor, record
    consequential Consumer and Provider fields, and reach zero unresolved
@@ -49,9 +57,11 @@ cannot self-authorize them.
    unresolved count in proposal `## Grounding Readiness`. The deterministic
    check proves structure, source resolution/freshness, and binding only, not
    correct interpretation or best design.
-6. If direction, boundary, validation, or architecture can drift, use [governed-proposal-path.md](references/governed-proposal-path.md) before writing artifacts.
+6. Use [governed-proposal-path.md](references/governed-proposal-path.md) to address
+   remaining proposal questions. It reuses the selected path and completed work,
+   with debate conditional on an actual unresolved decision.
 7. Write intent and the delegation boundary defined in
-   `ARTIFACT_CONTRACT.md`:
+   [ARTIFACT_CONTRACT.md](../../../ARTIFACT_CONTRACT.md):
    - problem
    - desired behavior
    - boundary

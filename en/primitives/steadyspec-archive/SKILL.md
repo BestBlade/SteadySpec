@@ -5,6 +5,11 @@ description: Archive or close an SDD change after review and doc sync. Use when 
 
 # SDD Archive
 
+For Level 0-1, use `steadyspec-review-against-intent` to check completion of
+the intended use, update existing status when requested, and report the result. Reuse prior authorization; ask
+only for an unresolved decision. The procedure below applies to Level 2-3.
+
+
 Method link: This skill implements [METHOD.md](../../../METHOD.md) section 7, Finalization Without Truth Drift, applied to software SDD.
 
 Use when implementation is complete or intentionally paused, and review/doc-sync are complete or explicitly not applicable.

@@ -1,34 +1,18 @@
 ---
 name: steadyspec-doc-sync
-description: Sync durable docs after SDD implementation and review. Use after apply/review and before archive when specs, proposals, tasks, README, usage docs, changelog, ADRs, accepted debt, or fallback records may need to reflect what was actually built.
+description: Update existing documentation to match the software actually delivered.
 ---
 
-# SDD Doc Sync
+# Sync documentation
 
-Method link: This skill implements [METHOD.md](../../../METHOD.md) section 6, Durable Record Sync, applied to software SDD.
+Read the final behavior and relevant findings. Update existing usage, design,
+specification, task, or release records whose meaning changed. Follow real
+consumers of the change; avoid scanning unrelated documents to fill a checklist.
 
-Use after `steadyspec-review-against-intent` and before `steadyspec-archive`.
+Replace obsolete current-state descriptions. Preserve useful decision history
+where it already belongs. Record material limitations and follow-up work in the
+existing carrier. Create a document only when it serves an actual reader.
 
-1. Read review findings, final behavior, evidence, drift updates, fallback, and accepted debt.
-2. Check durable records:
-   - proposal, design, spec, tasks, issue, or change notes
-   - README or usage docs
-   - changelog or release notes
-   - ADR or decision record
-   - human decision record
-   - strategy or roadmap rollup
-   - debt, fallback, or follow-up tracker
-3. Update only records whose truth changed or whose absence would mislead future agents.
-   Do not write aspirations that were not built.
-4. Preserve rejected alternatives and historical constraints worth preventing rediscovery.
-5. Mark no-op doc sync only with a reason.
-   Do not create durable records for trivial facts that add noise.
-   Do not archive while docs describe a world the implementation disproved.
-
-Report docs updated, docs intentionally unchanged with reasons, accepted debt/fallback location, and whether archive can proceed.
-
-## Failure Modes
-
-- Fails when docs describe aspirations instead of implemented truth.
-- Fails when stale docs survive because code tests passed.
-- Fails when accepted debt or fallback remains only in chat.
+Report the important updates. If nothing needs changing, finish without a
+separate no-op record. For an adopted governed change, update its existing
+review/archive fields as required by that workflow.

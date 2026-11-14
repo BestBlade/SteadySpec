@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.0.0-dev.4
+
+- Route ordinary work before governed identity/preflight and use the shared workflow criteria. Debate consumes typed unresolved findings, not keywords, language, or confidence votes; repeat only for a remaining material dispute.
+- Accept one proof suite for intended behavior and observed shortcut rejection across apply, verify, and docs checks. Keep missing observations invalid.
+- Scope legacy cleanup to the selected host after its replacement entries exist.
+- Install shared method, product, artifact, and assurance references under `.steadyspec/reference/`, with usable links from skills and runtime prompts.
+- Align proposal references, debate instructions, and scope documentation with the same routing rules. No new user checklist or approval phase.
+
+## 1.0.0-dev.3
+
+- Light and governed paths derive implementation and completion from the intended user or next producer’s actual task.
+- Apply and review investigate editing, persistence, capability loss, and displaced manual work where affected; production tradeoffs stay in existing deliverables.
+- Updated the shared method, routing skills, executable prompts, and installed entry instructions without new schemas, checklists, or approvals.
+
+## 1.0.0-dev.2
+
+- Consolidated Codex installation into `.agents/skills` and removed superseded command copies during upgrades.
+- Reduced Claude commands and Codex launch prompts to shared-skill adapters.
+- Added direct lightweight paths for proposal and closure; exploration follows the current request without adoption or archive rituals.
+- Shortened injected project instructions and removed repeated installation permission requests for already-authorized updates.
+
 ## 1.0.0-dev.1 (development candidate; not published)
 
 - A recovered slice replaces its current failed evidence entry while retaining

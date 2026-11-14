@@ -141,16 +141,19 @@ and use the Tier 3 operating caution.
 
 ## When to use which path
 
-SteadySpec provides a spectrum, not a single workflow. Most of your time should be spent at the light end.
+`steadyspec-workflow` owns routing; its adoption guide explains the levels.
+Ordinary maintained work defaults to Level 1 regardless of project size or
+lifespan. Use the request, relevant source, affected behavior checks, and an
+honest result. Level 0 covers disposable exploration.
 
-| Path | Use when | What you do |
-|---|---|---|
-| **Vibe mode** | Disposable experiments, quick questions, one-off scripts | No verbs. No records. Just work. |
-| **Level 0–1** | Small maintained projects, routine bug fixes | Light task list + evidence per task. No full proposal/archive. |
-| **Level 2-3** (full governed workflow) | Long-lived features, API changes, data model changes, anything you'll need to remember in 6 months | Full propose -> apply -> verify -> archive with drift gates. The heavy path. |
-| **Level 4** | Repeated agent work on a mature system | Project-local protocol. Triggered by strategy-rollup signals, not used by default. |
+Use Level 2-3 when explicitly selected or when a concrete coordination,
+external consumer/data obligation, authority boundary, or costly irreversible
+effect needs it. Interface names, missing documents, and a failed test do not
+by themselves upgrade a task. Reuse the existing issue or change carrier.
+Project-local Level 4 policy remains explicitly scoped, not a default.
 
-The rule: start one level lighter than you think you need. Escalate only when drift actually appears. A config-file change does not need five verbs and every gate. Using the full workflow on trivial changes is the fastest way to stop using it on important ones.
+Light work preserves the same intended usefulness. Investigate actual risk;
+do not downgrade an adopted governed path to evade unresolved work.
 
 ## v0.3 responsibility boundary
 

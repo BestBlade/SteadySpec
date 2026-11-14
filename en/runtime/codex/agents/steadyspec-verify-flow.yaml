@@ -1,4 +1,4 @@
 interface:
   display_name: "SteadySpec Verify"
-  short_description: "Verify current results and their evidence limits"
-  default_prompt: "Use $steadyspec-verify-flow to assess this change's current readiness, preserve correction history, and report only actionable gaps and evidence limits."
+  short_description: "Verify delegated software work"
+  default_prompt: "Use $steadyspec-verify-flow with the current request and task context."

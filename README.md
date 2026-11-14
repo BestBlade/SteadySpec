@@ -496,7 +496,7 @@ signal.
 ## Quick start
 
 See [QUICKSTART.md](QUICKSTART.md) for the complete source-only installation,
-verification, agent handoff, and manual cleanup contract. `1.0.0-dev.1` is a
+verification, agent handoff, and manual cleanup contract. `1.0.0-dev.4` is a
 source-only development candidate and is not published to the npm registry; do
 not use a registry install or `npx`.
 
@@ -508,12 +508,17 @@ git remote get-url origin
 git rev-parse HEAD
 npm test
 npm pack
-npm install --global .\steadyspec-1.0.0-dev.1.tgz
+npm install --global .\steadyspec-1.0.0-dev.4.tgz
 
 Set-Location D:\path\to\my-project
 steadyspec init --runtime codex --substrate docs --dry-run
 steadyspec init --runtime codex --substrate docs
 ```
+
+Shared normative references are installed once at `.steadyspec/reference/`.
+Skills link to that bundle for the product, artifact, and assurance contracts.
+A single-host upgrade cleans obsolete entries only for that host, after its
+replacement skills are installed.
 
 Then in your agent (Claude Code or Codex):
 
@@ -641,7 +646,7 @@ top-level `update` or project-level `uninstall` command. See
 
 ## Stability
 
-`1.0.0-dev.1` is a source-only development candidate. Governed execution,
+`1.0.0-dev.4` is a source-only development candidate. Governed execution,
 candidate invalidation, Grounding v3, the
 assurance protocol, schemas, conformance catalog, and reference process remain
 bounded or experimental. They may change

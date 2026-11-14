@@ -646,8 +646,19 @@ function wrongShortcutRejectionIsBound(entry) {
   const negativeControl = match[1].trim()
   const observation = match[2].trim()
   return !unfinishedTechnicalEvidenceValue(negativeControl)
-    && negativeControl !== String(entry?.proofCommand || "").trim()
     && !unobservedWrongShortcutValue(observation)
+}
+
+function candidateProofErrors(proofDef, candidatePaths, dispositionCheck) {
+  const candidateDefinitionErrors = [...dispositionCheck.errors]
+  if (candidatePaths.length === 0) candidateDefinitionErrors.push('candidate-paths-missing')
+  if (candidatePaths.some(unfinishedTechnicalEvidenceValue)) candidateDefinitionErrors.push('candidate-path-unfinished')
+  if (unfinishedTechnicalEvidenceValue(proofDef.proofCommand)) candidateDefinitionErrors.push('proof-command-unfinished')
+  if (unfinishedTechnicalEvidenceValue(proofDef.realEntryPoint)) candidateDefinitionErrors.push('real-entry-point-unfinished')
+  if (unfinishedTechnicalEvidenceValue(proofDef.wrongShortcut)) candidateDefinitionErrors.push('wrong-shortcut-unfinished')
+  if (unfinishedTechnicalEvidenceValue(proofDef.wrongShortcutCheck)) candidateDefinitionErrors.push('wrong-shortcut-check-unfinished')
+  if (unfinishedTechnicalEvidenceValue(proofDef.candidateStrategy)) candidateDefinitionErrors.push('candidate-strategy-unfinished')
+  return candidateDefinitionErrors
 }
 
 function technicalVerificationErrors(value, expectedSliceIndex, expectedProofCommand) {
@@ -657,7 +668,6 @@ function technicalVerificationErrors(value, expectedSliceIndex, expectedProofCom
   if (unfinishedTechnicalEvidenceValue(value?.realEntryPoint)) errors.push("real-entry-point-unproven")
   if (unfinishedTechnicalEvidenceValue(value?.wrongShortcut)) errors.push("wrong-shortcut-unfinished")
   if (unfinishedTechnicalEvidenceValue(value?.wrongShortcutCheck)) errors.push("wrong-shortcut-check-unfinished")
-  if (value?.wrongShortcutCheck === expectedProofCommand) errors.push("wrong-shortcut-check-equals-proof")
   if (unobservedWrongShortcutValue(value?.wrongShortcutObservation)) {
     errors.push("wrong-shortcut-rejection-unobserved")
   }
@@ -1533,6 +1543,14 @@ for (let i = 0; i < pendingSlices.length && !continuation; i++) {
   // Step 1: Define the proof signal
   const proofDef = await agent(
     `Define the proof signal for this slice BEFORE writing any code.
+     Use the shared steadyspec-apply skill's intended-use guidance. Reconstruct
+     the user's or next producer's task from the request and relevant product/source.
+     Bind the existing behavior, realEntryPoint, and proofSignal to that task,
+     including materially affected continuation or edit-retention actions.
+     Inspect and resolve mismatches yourself. A convenient script or passing
+     implementation test cannot define a narrower completion target.
+     Explain material source/editing/maintenance tradeoffs within existing records;
+     do not add another form or approval.
 
      CHANGE INTENT: ${context.intent}
      AUTHORIZED OUTCOME: ${context.delegationBoundary.authorizedOutcome}
@@ -1556,7 +1574,8 @@ for (let i = 0; i < pendingSlices.length && !continuation; i++) {
      3. The expected RED state (proof fails before implementation) and GREEN state (proof passes after).
      4. The real product entry point exercised by this proof.
      5. One plausible wrong shortcut and the exact negative-control command or
-        steps that demonstrate the shortcut is rejected.
+        steps that demonstrate the shortcut is rejected. The same suite/command may
+        cover both behaviors; record the specific negative case and observation.
      6. Inspect the existing owner/provider/seam before choosing files. Classify
         the implementation as reuse, repair, extend, replace, or new. Name the
         existing candidate, or use exact "none" only for new. "new" and "replace"
@@ -1639,15 +1658,7 @@ for (let i = 0; i < pendingSlices.length && !continuation; i++) {
   let candidatePaths = normalizedCandidatePaths(proofDef.candidatePaths)
   const dispositionCheck = validateImplementationDisposition(proofDef.implementationDisposition, candidatePaths)
   const implementationDisposition = dispositionCheck.disposition
-  const candidateDefinitionErrors = [...dispositionCheck.errors]
-  if (candidatePaths.length === 0) candidateDefinitionErrors.push('candidate-paths-missing')
-  if (candidatePaths.some(unfinishedTechnicalEvidenceValue)) candidateDefinitionErrors.push('candidate-path-unfinished')
-  if (unfinishedTechnicalEvidenceValue(proofDef.proofCommand)) candidateDefinitionErrors.push('proof-command-unfinished')
-  if (unfinishedTechnicalEvidenceValue(proofDef.realEntryPoint)) candidateDefinitionErrors.push('real-entry-point-unfinished')
-  if (unfinishedTechnicalEvidenceValue(proofDef.wrongShortcut)) candidateDefinitionErrors.push('wrong-shortcut-unfinished')
-  if (unfinishedTechnicalEvidenceValue(proofDef.wrongShortcutCheck)) candidateDefinitionErrors.push('wrong-shortcut-check-unfinished')
-  if (proofDef.wrongShortcutCheck === proofDef.proofCommand) candidateDefinitionErrors.push('wrong-shortcut-check-equals-proof')
-  if (unfinishedTechnicalEvidenceValue(proofDef.candidateStrategy)) candidateDefinitionErrors.push('candidate-strategy-unfinished')
+  const candidateDefinitionErrors = candidateProofErrors(proofDef, candidatePaths, dispositionCheck)
   if (candidateDefinitionErrors.length > 0) {
     sliceResults.push({
       sliceIndex: slice.index, behavior: slice.behavior, proofSignal: proofDef.proofSignal,
@@ -2331,9 +2342,13 @@ if (shouldVerify && completedSlices.length > 0) {
 
        TASK:
        1. Re-run the exact recorded proof command. If it is missing, return unable-to-verify; do not invent a replacement and call it continuity.
-       2. Inspect and name the real product entry point exercised by that proof.
+       2. Derive the intended task from the original request and current
+          product/source, independently of this implementation's tests. Inspect
+          the actual use and affected continuation actions following
+          steadyspec-review-against-intent; name the entry exercised by the proof.
        3. Name one plausible wrong shortcut, define an exact negative-control
-          command or steps, run it, and record the observed rejection.
+          command or steps, run it, and record the observed rejection. Reuse the proof
+          run when it includes that case; identify its actual observation.
        4. Return still-passing only when the proof passes through the real entry
           point and the wrong shortcut is observably rejected.
        5. Do NOT make any code or evidence changes — this is verification only.`,

@@ -1471,7 +1471,7 @@ const evidenceMigration = migrateEvidenceFormat(null)
 const context = await agent(
   `Gather all artifacts and state for archiving change "${changeId}" at ${root}.
 
-   Legacy evidence migration rule from ARTIFACT_CONTRACT.md:
+   Legacy evidence migration rule from .steadyspec/reference/ARTIFACT_CONTRACT.md:
    ${JSON.stringify(evidenceMigration)}
    If evidence.md lacks "| Field | Value |", treat it as legacy free-form
    evidence. Preserve the source and mark unavailable fields as
