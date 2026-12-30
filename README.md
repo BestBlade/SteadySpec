@@ -1,5 +1,9 @@
 # SteadySpec
 
+> **Work on agent delegation continues in [Motif](https://github.com/BestBlade/Motif).**
+> The new design explores how to give agents just the rules, tools and context
+> a task needs, and how to tell when a workaround can be retired.
+>
 > **Archived on 2026-12-30.** Active maintenance has ended. The five-stage
 > workflow proved too cumbersome for everyday development. The final source
 > snapshot is tagged `v1.0.0-dev.4`. The documentation below describes that version.

@@ -1,5 +1,9 @@
 # SteadySpec
 
+> **关于 Agent 委托的后续探索已经移到 [Motif](https://github.com/BestBlade/Motif)。**
+> 新项目关注怎样按需提供规则、工具和上下文，以及怎样判断旧办法何时可以退场。
+> [阅读 Motif 中文设计说明](https://github.com/BestBlade/Motif/blob/master/zh/README.md)
+>
 > **2026 年 12 月 30 日归档，停止维护。** 五阶段流程给日常开发带来了过多的维护工作。
 > 最后一份源码快照的标签为 `v1.0.0-dev.4`。下文保留该版本的使用说明。
 >
