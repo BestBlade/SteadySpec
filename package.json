@@ -7,7 +7,7 @@
     "steadyspec": "bin/init.js"
   },
   "scripts": {
-    "test": "node --test test/*.test.js",
+    "test": "node --test",
     "smoke": "node bin/init.js --help"
   },
   "keywords": [
