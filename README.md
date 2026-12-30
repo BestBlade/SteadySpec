@@ -1,5 +1,12 @@
 # SteadySpec
 
+> **Archived on 2026-12-30.** Active maintenance has ended. The five-stage
+> workflow proved too cumbersome for everyday development. The final source
+> snapshot is tagged `v1.0.0-dev.4`. The documentation below describes that version.
+>
+> Existing installations remain in place. Save any recovery snapshots under
+> `.steadyspec/runtime/` before following the [uninstall instructions](QUICKSTART.md#uninstall).
+
 ### Governing Agent delegation when real-world responsibility still belongs to people
 
 [中文版本](zh/README.md) | [中文方法论文档](zh/METHOD.md)
